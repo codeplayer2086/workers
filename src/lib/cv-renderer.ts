@@ -1,9 +1,9 @@
-import { toPng } from 'html-to-image';
-import { jsPDF } from 'jspdf';
-import { fetchAuthenticatedDataUrl } from './private-file';
+import { dataUrlToBlob, fetchAuthenticatedDataUrl } from './private-file';
 import type { CvLang } from './cv-dictionary';
 
-export async function renderCvElementToPngDataUrl(node: HTMLElement): Promise<string> {
+async function prepareNodeImages(
+  node: HTMLElement
+): Promise<Array<{ img: HTMLImageElement; src: string }>> {
   try {
     if (document.fonts?.ready) {
       await document.fonts.ready;
@@ -15,32 +15,51 @@ export async function renderCvElementToPngDataUrl(node: HTMLElement): Promise<st
   const imgs = Array.from(node.querySelectorAll('img'));
   const originalSrcs: Array<{ img: HTMLImageElement; src: string }> = [];
 
-  try {
-    await Promise.all(
-      imgs.map(async (img) => {
-        const currentSrc = img.getAttribute('src') || img.src;
-        if (!currentSrc) return;
-        if (!currentSrc.startsWith('data:')) {
-          originalSrcs.push({ img, src: currentSrc });
-          try {
-            const dataUrl = await fetchAuthenticatedDataUrl(currentSrc);
-            img.src = dataUrl;
-          } catch {
-            // Keep original src if inline fetch fails
-          }
+  await Promise.all(
+    imgs.map(async (img) => {
+      const currentSrc =
+        img.getAttribute('src') || img.getAttribute('data-private-src') || img.src;
+      if (!currentSrc) return;
+      if (!currentSrc.startsWith('data:')) {
+        originalSrcs.push({ img, src: img.getAttribute('src') || currentSrc });
+        try {
+          const dataUrl = await fetchAuthenticatedDataUrl(currentSrc);
+          img.src = dataUrl;
+        } catch {
+          // Keep original src if inline fetch fails
         }
-        if (!img.complete) {
-          await new Promise<void>((resolve) => {
-            img.onload = () => resolve();
-            img.onerror = () => resolve();
-          });
-        }
-        if (typeof img.decode === 'function') {
-          await img.decode().catch(() => undefined);
-        }
-      })
-    );
+      }
+      if (!img.complete) {
+        await new Promise<void>((resolve) => {
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+        });
+      }
+      if (typeof img.decode === 'function') {
+        await img.decode().catch(() => undefined);
+      }
+    })
+  );
 
+  return originalSrcs;
+}
+
+function restoreNodeImages(originalSrcs: Array<{ img: HTMLImageElement; src: string }>): void {
+  for (const item of originalSrcs) {
+    item.img.setAttribute('src', item.src);
+  }
+}
+
+export async function renderCvElementToImageDataUrl(
+  node: HTMLElement,
+  imageType: 'PNG' | 'JPEG' = 'PNG'
+): Promise<string> {
+  const [{ toPng, toJpeg }, originalSrcs] = await Promise.all([
+    import('html-to-image'),
+    prepareNodeImages(node),
+  ]);
+
+  try {
     const baseOptions = {
       pixelRatio: 2,
       cacheBust: false,
@@ -53,16 +72,27 @@ export async function renderCvElementToPngDataUrl(node: HTMLElement): Promise<st
       },
     };
 
+    if (imageType === 'JPEG') {
+      const jpegOpts = { ...baseOptions, quality: 0.94 };
+      try {
+        return await toJpeg(node, jpegOpts);
+      } catch {
+        return await toJpeg(node, { ...jpegOpts, skipFonts: true });
+      }
+    }
+
     try {
       return await toPng(node, baseOptions);
     } catch {
       return await toPng(node, { ...baseOptions, skipFonts: true });
     }
   } finally {
-    for (const item of originalSrcs) {
-      item.img.setAttribute('src', item.src);
-    }
+    restoreNodeImages(originalSrcs);
   }
+}
+
+export async function renderCvElementToPngDataUrl(node: HTMLElement): Promise<string> {
+  return renderCvElementToImageDataUrl(node, 'PNG');
 }
 
 export async function generateCvExportPayload(
@@ -76,32 +106,34 @@ export async function generateCvExportPayload(
   blob: Blob;
   fileName: string;
 }> {
-  const pngDataUrl = await renderCvElementToPngDataUrl(node);
   const fileName = `${workerCode}_CV_${language}.${format.toLowerCase()}`;
 
   if (format === 'PNG') {
+    const pngDataUrl = await renderCvElementToImageDataUrl(node, 'PNG');
     const base64 = pngDataUrl.includes(',')
       ? pngDataUrl.slice(pngDataUrl.indexOf(',') + 1)
       : pngDataUrl;
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
     return {
       dataUrl: pngDataUrl,
       base64,
-      blob: new Blob([bytes], { type: 'image/png' }),
+      blob: dataUrlToBlob(pngDataUrl),
       fileName,
     };
   }
+
+  // Load jsPDF in parallel with rendering high-quality JPEG (faster and ~6x smaller PDF than PNG)
+  const [jpegDataUrl, { jsPDF }] = await Promise.all([
+    renderCvElementToImageDataUrl(node, 'JPEG'),
+    import('jspdf'),
+  ]);
 
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4',
+    compress: true,
   });
-  pdf.addImage(pngDataUrl, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+  pdf.addImage(jpegDataUrl, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
   const pdfBlob = pdf.output('blob');
   const pdfDataUrl = pdf.output('datauristring');
   const base64 = pdfDataUrl.includes(',')

@@ -1,6 +1,22 @@
+import { TtlCache } from './ttl-cache';
+
 let memoryToken: string | null = null;
+const GET_CACHE_TTL_MS = 20_000;
+const getResponseCache = new TtlCache<unknown>({
+  ttlMs: GET_CACHE_TTL_MS,
+  maxEntries: 120,
+});
+const inflightGetRequests = new Map<string, Promise<unknown>>();
+
+export function clearApiCache(): void {
+  getResponseCache.clear();
+  inflightGetRequests.clear();
+}
 
 export function setAuthToken(token: string | null): void {
+  if (memoryToken !== token) {
+    clearApiCache();
+  }
   memoryToken = token;
 }
 
@@ -8,7 +24,7 @@ export function getAuthToken(): string | null {
   return memoryToken;
 }
 
-export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+async function executeFetch<T>(url: string, options: RequestInit): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (memoryToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
@@ -52,4 +68,44 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   }
 
   return parsed as T;
+}
+
+export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const isCacheableGet =
+    method === 'GET' &&
+    options.cache !== 'no-store' &&
+    options.cache !== 'reload' &&
+    !options.signal;
+
+  if (isCacheableGet) {
+    const cacheKey = `${memoryToken || 'cookie'}::${url}`;
+    const cached = getResponseCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached as T;
+    }
+
+    const inflight = inflightGetRequests.get(cacheKey);
+    if (inflight) {
+      return inflight as Promise<T>;
+    }
+
+    const task = executeFetch<T>(url, options)
+      .then((data) => {
+        getResponseCache.set(cacheKey, data);
+        return data;
+      })
+      .finally(() => {
+        inflightGetRequests.delete(cacheKey);
+      });
+
+    inflightGetRequests.set(cacheKey, task);
+    return task;
+  }
+
+  const result = await executeFetch<T>(url, options);
+  if (method !== 'GET' && method !== 'HEAD') {
+    clearApiCache();
+  }
+  return result;
 }

@@ -57,6 +57,7 @@ export function AgentCandidateDetailPage() {
   const [viewMode, setViewMode] = useState<'PROFILE' | 'CV'>('PROFILE');
   const [enlargedPhoto, setEnlargedPhoto] = useState<{ src: string; label: string } | null>(null);
   const [exporting, setExporting] = useState<'PNG' | 'PDF' | null>(null);
+  const [mountHiddenCv, setMountHiddenCv] = useState(false);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -120,49 +121,47 @@ export function AgentCandidateDetailPage() {
     }
   };
 
-  const handleDownloadPng = async () => {
-    const node = cvExportRef.current;
-    if (!node || !candidate) return;
-    setExporting('PNG');
+  const waitForCvExportNode = async (): Promise<HTMLDivElement | null> => {
+    if (cvExportRef.current) return cvExportRef.current;
+    setMountHiddenCv(true);
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      if (cvExportRef.current) return cvExportRef.current;
+    }
+    return cvExportRef.current;
+  };
+
+  const handleExport = async (format: 'PNG' | 'PDF') => {
+    if (!candidate) return;
+    setExporting(format);
     setStatusNote(null);
     setExportError(null);
+    const neededHiddenMount = viewMode !== 'CV';
     try {
-      const payload = await generateCvExportPayload(node, candidate.workerCode, language, 'PNG');
+      const node = await waitForCvExportNode();
+      if (!node) {
+        throw new Error('Unable to initialize A4 CV canvas for export');
+      }
+      const payload = await generateCvExportPayload(node, candidate.workerCode, language, format);
       triggerBlobDownload(payload.blob, payload.fileName);
-      await recordLog('PNG');
+      await recordLog(format);
       setStatusNote(`Downloaded ${payload.fileName}`);
     } catch (err) {
       setExportError(
         err instanceof Error && err.message
-          ? `PNG export failed: ${err.message}`
-          : 'PNG export failed. Please reload and try again.'
+          ? `${format} export failed: ${err.message}`
+          : `${format} export failed. Please reload and try again.`
       );
     } finally {
+      if (neededHiddenMount) {
+        setMountHiddenCv(false);
+      }
       setExporting(null);
     }
   };
 
-  const handleDownloadPdf = async () => {
-    const node = cvExportRef.current;
-    if (!node || !candidate) return;
-    setExporting('PDF');
-    setStatusNote(null);
-    setExportError(null);
-    try {
-      const payload = await generateCvExportPayload(node, candidate.workerCode, language, 'PDF');
-      triggerBlobDownload(payload.blob, payload.fileName);
-      await recordLog('PDF');
-      setStatusNote(`Downloaded ${payload.fileName}`);
-    } catch (err) {
-      setExportError(
-        err instanceof Error && err.message
-          ? `PDF export failed: ${err.message}`
-          : 'PDF export failed. Please reload and try again.'
-      );
-    } finally {
-      setExporting(null);
-    }
-  };
+  const handleDownloadPng = () => handleExport('PNG');
+  const handleDownloadPdf = () => handleExport('PDF');
 
   const isAr = language === 'AR';
   const pl = PROFILE_LABELS[language];
@@ -713,25 +712,27 @@ export function AgentCandidateDetailPage() {
             </div>
           )}
 
-          {/* MODE 2 (or offscreen capture target): Exact 794x1123px A4 CV Document */}
-          <div
-            className={
-              viewMode === 'CV'
-                ? 'overflow-x-auto rounded-xl border border-slate-200 bg-slate-200/60 p-4 sm:p-8'
-                : 'pointer-events-none fixed -left-[9999px] top-0 opacity-100'
-            }
-            aria-hidden={viewMode !== 'CV'}
-          >
-            <div className="mx-auto w-fit">
-              <CVDocumentA4
-                ref={cvExportRef}
-                candidate={candidate}
-                company={company}
-                template={template}
-                language={language}
-              />
+          {/* MODE 2 (or on-demand offscreen export target): Exact 794x1123px A4 CV Document */}
+          {(viewMode === 'CV' || mountHiddenCv) && (
+            <div
+              className={
+                viewMode === 'CV'
+                  ? 'overflow-x-auto rounded-xl border border-slate-200 bg-slate-200/60 p-4 sm:p-8'
+                  : 'pointer-events-none fixed -left-[9999px] top-0 opacity-100'
+              }
+              aria-hidden={viewMode !== 'CV'}
+            >
+              <div className="mx-auto w-fit">
+                <CVDocumentA4
+                  ref={cvExportRef}
+                  candidate={candidate}
+                  company={company}
+                  template={template}
+                  language={language}
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -768,7 +769,7 @@ export function AgentCandidateDetailPage() {
         </div>
       )}
       {/* Send CV via WhatsApp Modal */}
-      {candidate && user?.role === 'AGENT' && (
+      {candidate && user?.role === 'AGENT' && whatsappModalOpen && (
         <SendCvWhatsAppModal
           isOpen={whatsappModalOpen}
           onClose={() => setWhatsappModalOpen(false)}

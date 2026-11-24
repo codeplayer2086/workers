@@ -7,11 +7,22 @@ import { adminAuth } from './firebase-admin.ts';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import type { UserRole } from './validation.ts';
 import { getCookieSecurityOptions } from './runtime-config.ts';
-import { hashPassword, verifyPassword } from './password-auth.ts';
+import {
+  hashPassword,
+  hashPasswordAsync,
+  verifyPassword,
+  verifyPasswordAsync,
+} from './password-auth.ts';
+import { TtlCache } from './ttl-cache.ts';
 
-export { hashPassword, verifyPassword };
+export { hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync };
 
 const SESSION_COOKIE_NAME = 'maktab_session';
+const USER_AUTH_CACHE_TTL_MS = 45_000;
+const userAuthCache = new TtlCache<AuthenticatedUser>({
+  ttlMs: USER_AUTH_CACHE_TTL_MS,
+  maxEntries: 1000,
+});
 const TOKEN_SECRET =
   process.env.SESSION_SECRET ||
   `${firebaseConfig.projectId}:${firebaseConfig.apiKey}:maktab-placement-session`;
@@ -65,6 +76,18 @@ export interface AuthenticatedUser {
   isActive: boolean;
 }
 
+export function primeUserAuthCache(user: AuthenticatedUser): void {
+  userAuthCache.set(user.id, user);
+}
+
+export function invalidateUserAuthCache(userId?: string): void {
+  if (userId) {
+    userAuthCache.delete(userId);
+  } else {
+    userAuthCache.clear();
+  }
+}
+
 export interface AuthRequest extends Request {
   currentUser?: AuthenticatedUser;
 }
@@ -98,7 +121,7 @@ export async function getOrLinkFirebaseUser(
   const existingByUid = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
   if (existingByUid.length > 0) {
     const u = existingByUid[0];
-    return {
+    const authUser: AuthenticatedUser = {
       id: u.id,
       uid: u.uid,
       fullName: u.fullName,
@@ -107,6 +130,8 @@ export async function getOrLinkFirebaseUser(
       companyId: u.companyId,
       isActive: u.isActive,
     };
+    primeUserAuthCache(authUser);
+    return authUser;
   }
 
   const normalizedEmail = email.trim().toLowerCase();
@@ -122,7 +147,7 @@ export async function getOrLinkFirebaseUser(
       .update(users)
       .set({ uid, updatedAt: new Date() })
       .where(eq(users.id, u.id));
-    return {
+    const authUser: AuthenticatedUser = {
       id: u.id,
       uid,
       fullName: u.fullName,
@@ -131,10 +156,13 @@ export async function getOrLinkFirebaseUser(
       companyId: u.companyId,
       isActive: u.isActive,
     };
+    primeUserAuthCache(authUser);
+    return authUser;
   }
 
   // Upsert workspace owner signing in via Google Sign-In as ADMIN
   const newId = `usr_${crypto.randomUUID().slice(0, 12)}`;
+  const randomHash = await hashPasswordAsync(crypto.randomBytes(24).toString('hex'));
   await db
     .insert(users)
     .values({
@@ -142,7 +170,7 @@ export async function getOrLinkFirebaseUser(
       uid,
       fullName: displayName?.trim() || normalizedEmail.split('@')[0] || 'Agency Administrator',
       email: normalizedEmail,
-      passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+      passwordHash: randomHash,
       role: 'ADMIN',
       companyId: null,
       isActive: true,
@@ -155,8 +183,7 @@ export async function getOrLinkFirebaseUser(
     });
 
   const [inserted] = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
-
-  return {
+  const authUser: AuthenticatedUser = {
     id: inserted.id,
     uid: inserted.uid,
     fullName: inserted.fullName,
@@ -165,6 +192,8 @@ export async function getOrLinkFirebaseUser(
     companyId: inserted.companyId,
     isActive: inserted.isActive,
   };
+  primeUserAuthCache(authUser);
+  return authUser;
 }
 
 export async function requireAuth(
@@ -193,13 +222,39 @@ export async function requireAuth(
         res.status(401).json({ error: 'Invalid or expired session' });
         return;
       }
-      const rows = await db.select().from(users).where(eq(users.id, payload.userId)).limit(1);
+
+      const cachedUser = userAuthCache.get(payload.userId);
+      if (cachedUser) {
+        if (!cachedUser.isActive) {
+          res.status(401).json({ error: 'Account is inactive or not found' });
+          return;
+        }
+        req.currentUser = cachedUser;
+        next();
+        return;
+      }
+
+      const rows = await db
+        .select({
+          id: users.id,
+          uid: users.uid,
+          fullName: users.fullName,
+          email: users.email,
+          role: users.role,
+          companyId: users.companyId,
+          isActive: users.isActive,
+        })
+        .from(users)
+        .where(eq(users.id, payload.userId))
+        .limit(1);
+
       if (rows.length === 0 || !rows[0].isActive) {
+        userAuthCache.delete(payload.userId);
         res.status(401).json({ error: 'Account is inactive or not found' });
         return;
       }
       const u = rows[0];
-      req.currentUser = {
+      const authUser: AuthenticatedUser = {
         id: u.id,
         uid: u.uid,
         fullName: u.fullName,
@@ -208,6 +263,8 @@ export async function requireAuth(
         companyId: u.companyId,
         isActive: u.isActive,
       };
+      primeUserAuthCache(authUser);
+      req.currentUser = authUser;
       next();
       return;
     }

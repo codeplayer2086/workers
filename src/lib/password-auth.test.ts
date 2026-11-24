@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hashPassword, verifyPassword } from './password-auth';
+import {
+  hashPassword,
+  hashPasswordAsync,
+  verifyPassword,
+  verifyPasswordAsync,
+} from './password-auth';
 
 test('hashPassword creates unique salted scrypt hashes and verifyPassword matches exact password', () => {
   const h1 = hashPassword('Staff@2026!');
@@ -37,4 +42,16 @@ test('verifyPassword safely rejects plaintext, malformed, empty, or null stored 
 test('verifyPassword tolerates accidental whitespace around a stored hash string', () => {
   const hashed = hashPassword('Employee#99');
   assert.equal(verifyPassword('Employee#99', `  ${hashed}\n`), true);
+});
+
+test('hashPasswordAsync and verifyPasswordAsync work non-blockingly and interop with sync hashes', async () => {
+  const asyncHash = await hashPasswordAsync('Agent@2026!');
+  const syncHash = hashPassword('Agent@2026!');
+
+  assert.equal(await verifyPasswordAsync('Agent@2026!', asyncHash), true);
+  assert.equal(await verifyPasswordAsync('Agent@2026!', syncHash), true);
+  assert.equal(verifyPassword('Agent@2026!', asyncHash), true);
+  assert.equal(await verifyPasswordAsync('Wrong@2026!', asyncHash), false);
+  assert.equal(await verifyPasswordAsync('', asyncHash), false);
+  assert.equal(await verifyPasswordAsync('Agent@2026!', null), false);
 });

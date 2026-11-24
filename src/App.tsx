@@ -1,22 +1,63 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { LoginPage } from './pages/LoginPage';
-import { AdminOverviewPage } from './pages/admin/AdminOverviewPage';
-import { AdminCompaniesPage } from './pages/admin/AdminCompaniesPage';
-import { AdminAgentsPage } from './pages/admin/AdminAgentsPage';
-import { AdminEmployeesPage } from './pages/admin/AdminEmployeesPage';
-import { AdminLogsPage } from './pages/admin/AdminLogsPage';
-import { EmployeeOverviewPage } from './pages/employee/EmployeeOverviewPage';
-import { WorkersDirectoryPage } from './pages/employee/WorkersDirectoryPage';
-import { WorkerNewPage } from './pages/employee/WorkerNewPage';
-import { WorkerEditPage } from './pages/employee/WorkerEditPage';
-import { AgentOverviewPage } from './pages/agent/AgentOverviewPage';
-import { AgentCandidatesPage } from './pages/agent/AgentCandidatesPage';
-import { AgentCandidateDetailPage } from './pages/agent/AgentCandidateDetailPage';
-import { AgentCustomersPage } from './pages/agent/AgentCustomersPage';
-import { ProfilePage } from './pages/ProfilePage';
 import type { UserRole } from './lib/validation';
+
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const AdminOverviewPage = lazy(() =>
+  import('./pages/admin/AdminOverviewPage').then((m) => ({ default: m.AdminOverviewPage }))
+);
+const AdminCompaniesPage = lazy(() =>
+  import('./pages/admin/AdminCompaniesPage').then((m) => ({ default: m.AdminCompaniesPage }))
+);
+const AdminAgentsPage = lazy(() =>
+  import('./pages/admin/AdminAgentsPage').then((m) => ({ default: m.AdminAgentsPage }))
+);
+const AdminEmployeesPage = lazy(() =>
+  import('./pages/admin/AdminEmployeesPage').then((m) => ({ default: m.AdminEmployeesPage }))
+);
+const AdminLogsPage = lazy(() =>
+  import('./pages/admin/AdminLogsPage').then((m) => ({ default: m.AdminLogsPage }))
+);
+const EmployeeOverviewPage = lazy(() =>
+  import('./pages/employee/EmployeeOverviewPage').then((m) => ({ default: m.EmployeeOverviewPage }))
+);
+const WorkersDirectoryPage = lazy(() =>
+  import('./pages/employee/WorkersDirectoryPage').then((m) => ({ default: m.WorkersDirectoryPage }))
+);
+const WorkerNewPage = lazy(() =>
+  import('./pages/employee/WorkerNewPage').then((m) => ({ default: m.WorkerNewPage }))
+);
+const WorkerEditPage = lazy(() =>
+  import('./pages/employee/WorkerEditPage').then((m) => ({ default: m.WorkerEditPage }))
+);
+const AgentOverviewPage = lazy(() =>
+  import('./pages/agent/AgentOverviewPage').then((m) => ({ default: m.AgentOverviewPage }))
+);
+const AgentCandidatesPage = lazy(() =>
+  import('./pages/agent/AgentCandidatesPage').then((m) => ({ default: m.AgentCandidatesPage }))
+);
+const AgentCandidateDetailPage = lazy(() =>
+  import('./pages/agent/AgentCandidateDetailPage').then((m) => ({
+    default: m.AgentCandidateDetailPage,
+  }))
+);
+const AgentCustomersPage = lazy(() =>
+  import('./pages/agent/AgentCustomersPage').then((m) => ({ default: m.AgentCustomersPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+      Loading view...
+    </div>
+  );
+}
 
 function HomeRedirect() {
   const { user, loading } = useAuth();
@@ -57,9 +98,10 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/" element={<HomeRedirect />} />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/" element={<HomeRedirect />} />
 
           {/* Admin Routes */}
           <Route
@@ -189,7 +231,8 @@ export default function App() {
           />
 
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

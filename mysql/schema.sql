@@ -1,5 +1,6 @@
--- Maktab Placement — MySQL 8 / MariaDB Schema (utf8mb4)
+-- Maktab Placement — MySQL 8 / MariaDB / TiDB Schema (utf8mb4)
 -- You can import this via phpMyAdmin OR run `npm run db:push` OR let the server auto-create tables on first API call.
+-- In TiDB Cloud SQL Editor: select a database (e.g. `test`, NOT `sys`) in the top-right dropdown or run `USE test;` first.
 
 CREATE TABLE IF NOT EXISTS companies (
   id VARCHAR(64) NOT NULL PRIMARY KEY,

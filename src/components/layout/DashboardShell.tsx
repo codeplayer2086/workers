@@ -21,6 +21,95 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
 }
 
+interface SidebarContentProps {
+  homePath: string;
+  navItems: NavItem[];
+  pathname: string;
+  fullName: string;
+  roleLabel: string;
+  onCloseMobile: () => void;
+  onLogout: () => void;
+}
+
+const SidebarContent = React.memo(function SidebarContent({
+  homePath,
+  navItems,
+  pathname,
+  fullName,
+  roleLabel,
+  onCloseMobile,
+  onLogout,
+}: SidebarContentProps) {
+  return (
+    <div className="flex h-full flex-col justify-between bg-slate-900 text-slate-100">
+      <div>
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-5">
+          <Link
+            to={homePath}
+            className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+          >
+            Maktab Placement
+          </Link>
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="rounded p-1 text-slate-400 hover:text-white lg:hidden"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <nav aria-label="Primary Sidebar" className="space-y-1 px-3 py-5">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive =
+              pathname === item.to ||
+              (item.to !== '/admin' &&
+                item.to !== '/employee' &&
+                item.to !== '/agent' &&
+                pathname.startsWith(item.to));
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                onClick={onCloseMobile}
+                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                  isActive
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="border-t border-slate-800 p-4">
+        <Link
+          to="/profile"
+          onClick={onCloseMobile}
+          className="mb-3 block rounded-lg p-1.5 transition-colors hover:bg-slate-800"
+        >
+          <p className="truncate text-sm font-medium text-white">{fullName}</p>
+          <p className="truncate text-xs text-slate-400">{roleLabel}</p>
+        </Link>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white whitespace-nowrap"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export function DashboardShell({
   title,
   breadcrumb,
@@ -76,81 +165,24 @@ export function DashboardShell({
         ? 'Dhaka Staff'
         : company?.nameEn || 'International Agent';
 
-  const SidebarContent = () => (
-    <div className="flex h-full flex-col justify-between bg-slate-900 text-slate-100">
-      <div>
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-5">
-          <Link
-            to={user.role === 'ADMIN' ? '/admin' : user.role === 'EMPLOYEE' ? '/employee' : '/agent'}
-            className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
-          >
-            Maktab Placement
-          </Link>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="Close navigation menu"
-            className="rounded p-1 text-slate-400 hover:text-white lg:hidden"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <nav aria-label="Primary Sidebar" className="space-y-1 px-3 py-5">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive =
-              location.pathname === item.to ||
-              (item.to !== '/admin' &&
-                item.to !== '/employee' &&
-                item.to !== '/agent' &&
-                location.pathname.startsWith(item.to));
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
-                  isActive
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-      </div>
-
-      <div className="border-t border-slate-800 p-4">
-        <Link
-          to="/profile"
-          onClick={() => setMobileMenuOpen(false)}
-          className="mb-3 block rounded-lg p-1.5 transition-colors hover:bg-slate-800"
-        >
-          <p className="truncate text-sm font-medium text-white">{user.fullName}</p>
-          <p className="truncate text-xs text-slate-400">{roleLabel}</p>
-        </Link>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white whitespace-nowrap"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          <span>Sign Out</span>
-        </button>
-      </div>
-    </div>
-  );
+  const homePath =
+    user.role === 'ADMIN' ? '/admin' : user.role === 'EMPLOYEE' ? '/employee' : '/agent';
+  const closeMobile = () => setMobileMenuOpen(false);
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
       {/* Desktop Fixed Sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-slate-200 lg:block">
         <div className="sticky top-0 h-screen">
-          <SidebarContent />
+          <SidebarContent
+            homePath={homePath}
+            navItems={navItems}
+            pathname={location.pathname}
+            fullName={user.fullName}
+            roleLabel={roleLabel}
+            onCloseMobile={closeMobile}
+            onLogout={handleLogout}
+          />
         </div>
       </aside>
 
@@ -159,11 +191,19 @@ export function DashboardShell({
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
             className="fixed inset-0 bg-slate-900/50"
-            onClick={() => setMobileMenuOpen(false)}
+            onClick={closeMobile}
             aria-hidden="true"
           />
           <div className="relative z-10 w-64 max-w-[80vw]">
-            <SidebarContent />
+            <SidebarContent
+              homePath={homePath}
+              navItems={navItems}
+              pathname={location.pathname}
+              fullName={user.fullName}
+              roleLabel={roleLabel}
+              onCloseMobile={closeMobile}
+              onLogout={handleLogout}
+            />
           </div>
         </div>
       )}

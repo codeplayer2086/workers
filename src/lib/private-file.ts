@@ -1,12 +1,26 @@
 import { getAuthToken } from './api';
 
 const dataUrlCache = new Map<string, Promise<string>>();
+const resolvedDataUrlCache = new Map<string, string>();
+
+function buildCacheKey(src: string): string {
+  return `${getAuthToken() || 'cookie'}::${src}`;
+}
+
+export function getCachedAuthenticatedDataUrl(src: string): string | null {
+  if (!src) return null;
+  if (src.startsWith('data:')) return src;
+  return resolvedDataUrlCache.get(buildCacheKey(src)) ?? null;
+}
 
 export async function fetchAuthenticatedDataUrl(src: string): Promise<string> {
   if (!src) return src;
   if (src.startsWith('data:')) return src;
 
-  const cacheKey = `${getAuthToken() || 'cookie'}::${src}`;
+  const cacheKey = buildCacheKey(src);
+  const resolved = resolvedDataUrlCache.get(cacheKey);
+  if (resolved) return resolved;
+
   const cached = dataUrlCache.get(cacheKey);
   if (cached) return cached;
 
@@ -21,7 +35,7 @@ export async function fetchAuthenticatedDataUrl(src: string): Promise<string> {
       throw new Error(`Failed to load image (${res.status})`);
     }
     const blob = await res.blob();
-    return await new Promise<string>((resolve, reject) => {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () => {
         if (typeof reader.result === 'string') {
@@ -33,6 +47,8 @@ export async function fetchAuthenticatedDataUrl(src: string): Promise<string> {
       reader.onerror = () => reject(new Error('Failed to read image blob'));
       reader.readAsDataURL(blob);
     });
+    resolvedDataUrlCache.set(cacheKey, dataUrl);
+    return dataUrl;
   })().catch((err) => {
     dataUrlCache.delete(cacheKey);
     throw err;

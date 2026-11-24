@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
+import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
-import { and, count, desc, eq, inArray, like, or } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, like, lte, ne, or } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import {
   agentCustomers,
@@ -21,12 +22,15 @@ import {
 import { ensureDatabaseSeeded } from './src/db/seed.ts';
 import {
   clearSessionCookie,
-  hashPassword,
+  hashPasswordAsync,
+  invalidateUserAuthCache,
+  primeUserAuthCache,
   requireAuth,
   requireRole,
   setSessionCookie,
   signSessionToken,
-  verifyPassword,
+  verifyPasswordAsync,
+  type AuthenticatedUser,
   type AuthRequest,
 } from './src/lib/server-auth.ts';
 import {
@@ -55,11 +59,12 @@ import {
 import { decryptPasswordForAdmin, encryptPasswordForAdmin } from './src/lib/password-vault.ts';
 import { calculateAge } from './src/lib/cv-dictionary.ts';
 import { isMysqlConfigured } from './src/lib/runtime-config.ts';
+import { buildWorkerAlerts } from './src/lib/admin-analytics.ts';
 import {
-  buildCompanyEngagement,
-  buildOccupationBreakdown,
-  buildWorkerAlerts,
-} from './src/lib/admin-analytics.ts';
+  buildEmployeeNotifications,
+  computeFleetCompletionSummary,
+  evaluateWorkerCompletion,
+} from './src/lib/employee-analytics.ts';
 import {
   buildWhatsAppCvCaption,
   normalizeWhatsAppPhone,
@@ -99,21 +104,34 @@ async function writeAudit(
   }
 }
 
+function queueAudit(
+  actorId: string | null,
+  action: string,
+  entityType: string,
+  entityId: string | null,
+  metadata?: Record<string, unknown>
+): void {
+  void writeAudit(actorId, action, entityType, entityId, metadata);
+}
+
 async function deleteUserSafely(targetUserId: string, adminActorId: string): Promise<void> {
-  await db
-    .update(workers)
-    .set({ registeredById: adminActorId })
-    .where(eq(workers.registeredById, targetUserId));
-  await db
-    .update(workers)
-    .set({ updatedById: null })
-    .where(eq(workers.updatedById, targetUserId));
-  await db
-    .update(auditLogs)
-    .set({ actorId: null })
-    .where(eq(auditLogs.actorId, targetUserId));
-  await db.delete(cvDownloadLogs).where(eq(cvDownloadLogs.agentId, targetUserId));
+  await Promise.all([
+    db
+      .update(workers)
+      .set({ registeredById: adminActorId })
+      .where(eq(workers.registeredById, targetUserId)),
+    db
+      .update(workers)
+      .set({ updatedById: null })
+      .where(eq(workers.updatedById, targetUserId)),
+    db
+      .update(auditLogs)
+      .set({ actorId: null })
+      .where(eq(auditLogs.actorId, targetUserId)),
+    db.delete(cvDownloadLogs).where(eq(cvDownloadLogs.agentId, targetUserId)),
+  ]);
   await db.delete(users).where(eq(users.id, targetUserId));
+  invalidateUserAuthCache(targetUserId);
 }
 
 async function generateNextWorkerCode(): Promise<string> {
@@ -135,28 +153,61 @@ async function generateNextWorkerCode(): Promise<string> {
   return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
 }
 
-async function getUserContextPayload(userId: string) {
-  const [userRow] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+async function getCompanyWithTemplate(companyId: string) {
+  const rows = await db
+    .select({
+      company: companies,
+      template: companyCvTemplates,
+    })
+    .from(companies)
+    .leftJoin(companyCvTemplates, eq(companies.id, companyCvTemplates.companyId))
+    .where(eq(companies.id, companyId))
+    .limit(1);
+
+  if (rows.length === 0) {
+    return { company: null, template: null };
+  }
+  return {
+    company: rows[0].company,
+    template: rows[0].template ?? null,
+  };
+}
+
+async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
+  let userRow:
+    | {
+        id: string;
+        fullName: string;
+        email: string;
+        role: 'ADMIN' | 'EMPLOYEE' | 'AGENT';
+        companyId: string | null;
+        isActive: boolean;
+      }
+    | undefined;
+
+  if (typeof userOrId === 'string') {
+    const [row] = await db
+      .select({
+        id: users.id,
+        fullName: users.fullName,
+        email: users.email,
+        role: users.role,
+        companyId: users.companyId,
+        isActive: users.isActive,
+      })
+      .from(users)
+      .where(eq(users.id, userOrId))
+      .limit(1);
+    userRow = row;
+  } else {
+    userRow = userOrId;
+  }
+
   if (!userRow) return null;
 
-  let company = null;
-  let template = null;
-  if (userRow.companyId) {
-    const [comp] = await db
-      .select()
-      .from(companies)
-      .where(eq(companies.id, userRow.companyId))
-      .limit(1);
-    company = comp ?? null;
-    if (comp) {
-      const [tpl] = await db
-        .select()
-        .from(companyCvTemplates)
-        .where(eq(companyCvTemplates.companyId, comp.id))
-        .limit(1);
-      template = tpl ?? null;
-    }
-  }
+  const { company, template } = userRow.companyId
+    ? await getCompanyWithTemplate(userRow.companyId)
+    : { company: null, template: null };
 
   return {
     user: {
@@ -172,17 +223,22 @@ async function getUserContextPayload(userId: string) {
   };
 }
 
-async function startServer() {
+function createApp() {
   const app = express();
   app.set('trust proxy', 1);
+  app.use(compression());
   app.use(express.json({ limit: '16mb' }));
   app.use(cookieParser());
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, timestamp: new Date().toISOString() });
+    res.json({
+      ok: true,
+      databaseConfigured: isMysqlConfigured(process.env),
+      timestamp: new Date().toISOString(),
+    });
   });
 
-  // Ensure MySQL schema & seed data exist lazily on API traffic when configured
+  // Ensure MySQL/TiDB schema & seed data exist lazily on API traffic when configured
   app.use('/api', async (req, res, next) => {
     if (req.path === '/health') {
       next();
@@ -195,7 +251,7 @@ async function startServer() {
       }
       res.status(500).json({
         error:
-          'MySQL database is not configured in this environment. Add MYSQL_HOST, MYSQL_PORT, MYSQL_USER, MYSQL_PASSWORD, and MYSQL_DATABASE (or DATABASE_URL) in AI Studio Secrets, your hosting environment variables, or .env.',
+          'TiDB / MySQL database is not configured yet. Add TIDB_HOST, TIDB_PORT, TIDB_USER, TIDB_PASSWORD, and TIDB_DATABASE (or MYSQL_* / DATABASE_URL) in AI Studio Secrets or .env.',
       });
       return;
     }
@@ -205,7 +261,8 @@ async function startServer() {
     } catch (err) {
       console.error('Database initialization failed:', err);
       res.status(500).json({
-        error: 'Unable to connect to MySQL database. Verify MySQL server and .env credentials.',
+        error:
+          'Unable to connect to TiDB/MySQL database. Verify your host, port, username, password, database name, and TLS/SSL settings in AI Studio Secrets or .env.',
       });
     }
   });
@@ -221,7 +278,7 @@ async function startServer() {
       }
 
       const [userRow] = await db.select().from(users).where(eq(users.email, email)).limit(1);
-      if (!userRow || !verifyPassword(password, userRow.passwordHash)) {
+      if (!userRow || !(await verifyPasswordAsync(password, userRow.passwordHash))) {
         res.status(401).json({ error: 'Invalid email or password' });
         return;
       }
@@ -230,9 +287,20 @@ async function startServer() {
         return;
       }
 
+      const authUser: AuthenticatedUser = {
+        id: userRow.id,
+        uid: userRow.uid,
+        fullName: userRow.fullName,
+        email: userRow.email,
+        role: userRow.role,
+        companyId: userRow.companyId,
+        isActive: userRow.isActive,
+      };
+      primeUserAuthCache(authUser);
+
       const token = signSessionToken(userRow.id, userRow.role);
       setSessionCookie(req, res, token);
-      const context = await getUserContextPayload(userRow.id);
+      const context = await getUserContextPayload(authUser);
       res.json({ token, ...context });
     } catch (err) {
       console.error('Login error:', err);
@@ -244,7 +312,7 @@ async function startServer() {
     try {
       const token = signSessionToken(req.currentUser!.id, req.currentUser!.role);
       setSessionCookie(req, res, token);
-      const context = await getUserContextPayload(req.currentUser!.id);
+      const context = await getUserContextPayload(req.currentUser!);
       res.json({ token, ...context });
     } catch (err) {
       console.error('Firebase sync error:', err);
@@ -269,7 +337,7 @@ async function startServer() {
         return;
       }
       await requireAuth(req, res, async () => {
-        const context = await getUserContextPayload(req.currentUser!.id);
+        const context = await getUserContextPayload(req.currentUser!);
         res.json(context);
       });
     } catch (err) {
@@ -281,7 +349,7 @@ async function startServer() {
   // ── SELF-SERVICE PROFILE (ADMIN, EMPLOYEE, AGENT) ───────────────────────────
   app.get('/api/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const context = await getUserContextPayload(req.currentUser!.id);
+      const context = await getUserContextPayload(req.currentUser!);
       if (!context) {
         res.status(404).json({ error: 'Account not found' });
         return;
@@ -326,13 +394,14 @@ async function startServer() {
       };
 
       if (parsed.data.password) {
-        updateValues.passwordHash = hashPassword(parsed.data.password);
+        updateValues.passwordHash = await hashPasswordAsync(parsed.data.password);
         updateValues.encryptedPassword = encryptPasswordForAdmin(parsed.data.password);
       }
 
       await db.update(users).set(updateValues).where(eq(users.id, userId));
+      invalidateUserAuthCache(userId);
 
-      await writeAudit(userId, 'PROFILE_UPDATED', 'User', userId, {
+      queueAudit(userId, 'PROFILE_UPDATED', 'User', userId, {
         email: normalizedEmail,
         passwordChanged: Boolean(parsed.data.password),
       });
@@ -361,116 +430,229 @@ async function startServer() {
       return;
     }
 
-    res.setHeader('Cache-Control', 'private, max-age=3600');
+    const isSeedFile = filename.startsWith('seed_');
+    res.setHeader(
+      'Cache-Control',
+      isSeedFile ? 'private, max-age=3600' : 'private, max-age=86400, immutable'
+    );
     res.sendFile(fullPath);
   });
 
   // ── ADMIN ENDPOINTS ──────────────────────────────────────────────────────────
   app.get('/api/admin/overview', requireAuth, requireRole('ADMIN'), async (_req, res) => {
     try {
-      const allWorkers = await db
-        .select({
-          id: workers.id,
-          workerCode: workers.workerCode,
-          fullNameEn: workers.fullNameEn,
-          status: workers.status,
-          occupationCode: workers.occupationCode,
-          passportExpiryDate: workers.passportExpiryDate,
-          facePhotoPath: workers.facePhotoPath,
-          fullBodyPhotoPath: workers.fullBodyPhotoPath,
-          contractedCompanyId: workers.contractedCompanyId,
-        })
-        .from(workers);
+      const [
+        workerStatusOccGroups,
+        contractedByCompany,
+        activeWorkersForAlerts,
+        allCompanies,
+        userGroups,
+        docCounts,
+        downloadGroups,
+        recentDownloads,
+        recentAudits,
+      ] = await Promise.all([
+        db
+          .select({
+            occupationCode: workers.occupationCode,
+            status: workers.status,
+            count: count(),
+          })
+          .from(workers)
+          .groupBy(workers.occupationCode, workers.status),
+
+        db
+          .select({
+            contractedCompanyId: workers.contractedCompanyId,
+            count: count(),
+          })
+          .from(workers)
+          .where(eq(workers.status, 'CONTRACTED'))
+          .groupBy(workers.contractedCompanyId),
+
+        db
+          .select({
+            id: workers.id,
+            workerCode: workers.workerCode,
+            fullNameEn: workers.fullNameEn,
+            status: workers.status,
+            occupationCode: workers.occupationCode,
+            passportExpiryDate: workers.passportExpiryDate,
+            facePhotoPath: workers.facePhotoPath,
+            fullBodyPhotoPath: workers.fullBodyPhotoPath,
+            contractedCompanyId: workers.contractedCompanyId,
+          })
+          .from(workers)
+          .where(ne(workers.status, 'CONTRACTED')),
+
+        db
+          .select({
+            id: companies.id,
+            nameEn: companies.nameEn,
+            country: companies.country,
+            isActive: companies.isActive,
+          })
+          .from(companies),
+
+        db
+          .select({
+            role: users.role,
+            companyId: users.companyId,
+            isActive: users.isActive,
+            count: count(),
+          })
+          .from(users)
+          .groupBy(users.role, users.companyId, users.isActive),
+
+        db
+          .select({
+            workerId: workerDocuments.workerId,
+            count: count(),
+          })
+          .from(workerDocuments)
+          .groupBy(workerDocuments.workerId),
+
+        db
+          .select({
+            companyId: cvDownloadLogs.companyId,
+            language: cvDownloadLogs.language,
+            count: count(),
+          })
+          .from(cvDownloadLogs)
+          .groupBy(cvDownloadLogs.companyId, cvDownloadLogs.language),
+
+        db
+          .select({
+            id: cvDownloadLogs.id,
+            language: cvDownloadLogs.language,
+            format: cvDownloadLogs.format,
+            downloadedAt: cvDownloadLogs.downloadedAt,
+            workerCode: workers.workerCode,
+            workerNameEn: workers.fullNameEn,
+            agentName: users.fullName,
+            companyNameEn: companies.nameEn,
+          })
+          .from(cvDownloadLogs)
+          .innerJoin(workers, eq(cvDownloadLogs.workerId, workers.id))
+          .innerJoin(users, eq(cvDownloadLogs.agentId, users.id))
+          .innerJoin(companies, eq(cvDownloadLogs.companyId, companies.id))
+          .orderBy(desc(cvDownloadLogs.downloadedAt))
+          .limit(8),
+
+        db
+          .select({
+            id: auditLogs.id,
+            action: auditLogs.action,
+            entityType: auditLogs.entityType,
+            entityId: auditLogs.entityId,
+            createdAt: auditLogs.createdAt,
+            actorName: users.fullName,
+            actorRole: users.role,
+          })
+          .from(auditLogs)
+          .leftJoin(users, eq(auditLogs.actorId, users.id))
+          .orderBy(desc(auditLogs.createdAt))
+          .limit(8),
+      ]);
 
       const statusCounts = {
-        total: allWorkers.length,
-        DRAFT: allWorkers.filter((w) => w.status === 'DRAFT').length,
-        PUBLISHED: allWorkers.filter((w) => w.status === 'PUBLISHED').length,
-        UNPUBLISHED: allWorkers.filter((w) => w.status === 'UNPUBLISHED').length,
-        CONTRACTED: allWorkers.filter((w) => w.status === 'CONTRACTED').length,
+        total: 0,
+        DRAFT: 0,
+        PUBLISHED: 0,
+        UNPUBLISHED: 0,
+        CONTRACTED: 0,
       };
+      const occMap = new Map<
+        string,
+        { occupationCode: string; total: number; published: number; contracted: number; draft: number }
+      >();
 
-      const allCompanies = await db
-        .select({
-          id: companies.id,
-          nameEn: companies.nameEn,
-          country: companies.country,
-          isActive: companies.isActive,
-        })
-        .from(companies);
+      for (const row of workerStatusOccGroups) {
+        const cnt = Number(row.count);
+        statusCounts.total += cnt;
+        if (row.status === 'DRAFT') statusCounts.DRAFT += cnt;
+        else if (row.status === 'PUBLISHED') statusCounts.PUBLISHED += cnt;
+        else if (row.status === 'UNPUBLISHED') statusCounts.UNPUBLISHED += cnt;
+        else if (row.status === 'CONTRACTED') statusCounts.CONTRACTED += cnt;
 
-      const allUsers = await db
-        .select({
-          role: users.role,
-          companyId: users.companyId,
-          isActive: users.isActive,
-        })
-        .from(users);
+        const existing = occMap.get(row.occupationCode) ?? {
+          occupationCode: row.occupationCode,
+          total: 0,
+          published: 0,
+          contracted: 0,
+          draft: 0,
+        };
+        existing.total += cnt;
+        if (row.status === 'PUBLISHED') existing.published += cnt;
+        else if (row.status === 'CONTRACTED') existing.contracted += cnt;
+        else if (row.status === 'DRAFT') existing.draft += cnt;
+        occMap.set(row.occupationCode, existing);
+      }
 
-      const docCounts = await db
-        .select({
-          workerId: workerDocuments.workerId,
-          count: count(),
+      const occupationBreakdown = Array.from(occMap.values()).sort((a, b) => b.total - a.total);
+
+      let agentCount = 0;
+      let employeeCount = 0;
+      const activeAgentsByCompany = new Map<string, number>();
+      for (const u of userGroups) {
+        const cnt = Number(u.count);
+        if (u.role === 'AGENT') {
+          agentCount += cnt;
+          if (u.isActive && u.companyId) {
+            activeAgentsByCompany.set(
+              u.companyId,
+              (activeAgentsByCompany.get(u.companyId) ?? 0) + cnt
+            );
+          }
+        } else if (u.role === 'EMPLOYEE') {
+          employeeCount += cnt;
+        }
+      }
+
+      let totalDownloads = 0;
+      const downloadsByCompany = new Map<string, { en: number; ar: number }>();
+      for (const d of downloadGroups) {
+        const cnt = Number(d.count);
+        totalDownloads += cnt;
+        const curr = downloadsByCompany.get(d.companyId) ?? { en: 0, ar: 0 };
+        if (d.language === 'EN') curr.en += cnt;
+        else if (d.language === 'AR') curr.ar += cnt;
+        downloadsByCompany.set(d.companyId, curr);
+      }
+
+      const contractedMap = new Map<string, number>();
+      for (const row of contractedByCompany) {
+        if (row.contractedCompanyId) {
+          contractedMap.set(row.contractedCompanyId, Number(row.count));
+        }
+      }
+
+      const companyEngagement = allCompanies
+        .map((c) => {
+          const dl = downloadsByCompany.get(c.id) ?? { en: 0, ar: 0 };
+          return {
+            id: c.id,
+            nameEn: c.nameEn,
+            country: c.country,
+            isActive: c.isActive,
+            agentCount: activeAgentsByCompany.get(c.id) ?? 0,
+            enExports: dl.en,
+            arExports: dl.ar,
+            totalExports: dl.en + dl.ar,
+            contractedCount: contractedMap.get(c.id) ?? 0,
+          };
         })
-        .from(workerDocuments)
-        .groupBy(workerDocuments.workerId);
+        .sort((a, b) => b.totalExports - a.totalExports || b.contractedCount - a.contractedCount);
+
       const docCountByWorker = new Map(docCounts.map((d) => [d.workerId, Number(d.count)]));
-
-      const allDownloadsForStats = await db
-        .select({
-          companyId: cvDownloadLogs.companyId,
-          language: cvDownloadLogs.language,
-        })
-        .from(cvDownloadLogs);
-
-      const recentDownloads = await db
-        .select({
-          id: cvDownloadLogs.id,
-          language: cvDownloadLogs.language,
-          format: cvDownloadLogs.format,
-          downloadedAt: cvDownloadLogs.downloadedAt,
-          workerCode: workers.workerCode,
-          workerNameEn: workers.fullNameEn,
-          agentName: users.fullName,
-          companyNameEn: companies.nameEn,
-        })
-        .from(cvDownloadLogs)
-        .innerJoin(workers, eq(cvDownloadLogs.workerId, workers.id))
-        .innerJoin(users, eq(cvDownloadLogs.agentId, users.id))
-        .innerJoin(companies, eq(cvDownloadLogs.companyId, companies.id))
-        .orderBy(desc(cvDownloadLogs.downloadedAt))
-        .limit(8);
-
-      const recentAudits = await db
-        .select({
-          id: auditLogs.id,
-          action: auditLogs.action,
-          entityType: auditLogs.entityType,
-          entityId: auditLogs.entityId,
-          createdAt: auditLogs.createdAt,
-          actorName: users.fullName,
-          actorRole: users.role,
-        })
-        .from(auditLogs)
-        .leftJoin(users, eq(auditLogs.actorId, users.id))
-        .orderBy(desc(auditLogs.createdAt))
-        .limit(8);
-
-      const alerts = buildWorkerAlerts(allWorkers, docCountByWorker).slice(0, 8);
-      const occupationBreakdown = buildOccupationBreakdown(allWorkers);
-      const companyEngagement = buildCompanyEngagement(
-        allCompanies,
-        allUsers,
-        allDownloadsForStats,
-        allWorkers
-      );
+      const alerts = buildWorkerAlerts(activeWorkersForAlerts, docCountByWorker).slice(0, 8);
 
       res.json({
         statusCounts,
         companyCount: allCompanies.length,
-        agentCount: allUsers.filter((u) => u.role === 'AGENT').length,
-        employeeCount: allUsers.filter((u) => u.role === 'EMPLOYEE').length,
-        totalDownloads: allDownloadsForStats.length,
+        agentCount,
+        employeeCount,
+        totalDownloads,
         recentDownloads,
         recentAudits,
         alerts,
@@ -489,17 +671,19 @@ async function startServer() {
     requireRole('ADMIN', 'EMPLOYEE'),
     async (_req, res) => {
       try {
-        const companyRows = await db.select().from(companies).orderBy(companies.nameEn);
-        const templateRows = await db.select().from(companyCvTemplates);
+        const [companyRows, templateRows, agentCounts] = await Promise.all([
+          db.select().from(companies).orderBy(companies.nameEn),
+          db.select().from(companyCvTemplates),
+          db
+            .select({
+              companyId: users.companyId,
+              count: count(),
+            })
+            .from(users)
+            .where(eq(users.role, 'AGENT'))
+            .groupBy(users.companyId),
+        ]);
         const templateMap = new Map(templateRows.map((t) => [t.companyId, t]));
-        const agentCounts = await db
-          .select({
-            companyId: users.companyId,
-            count: count(),
-          })
-          .from(users)
-          .where(eq(users.role, 'AGENT'))
-          .groupBy(users.companyId);
         const countMap = new Map(agentCounts.map((a) => [a.companyId, Number(a.count)]));
 
         res.json(
@@ -577,14 +761,12 @@ async function startServer() {
         },
       });
 
-      const [created] = await db.select().from(companies).where(eq(companies.id, id)).limit(1);
-      const [tpl] = await db
-        .select()
-        .from(companyCvTemplates)
-        .where(eq(companyCvTemplates.id, tplId))
-        .limit(1);
+      const [[created], [tpl]] = await Promise.all([
+        db.select().from(companies).where(eq(companies.id, id)).limit(1),
+        db.select().from(companyCvTemplates).where(eq(companyCvTemplates.id, tplId)).limit(1),
+      ]);
 
-      await writeAudit(req.currentUser!.id, 'COMPANY_CREATED', 'Company', id, {
+      queueAudit(req.currentUser!.id, 'COMPANY_CREATED', 'Company', id, {
         nameEn: created.nameEn,
         nameAr: created.nameAr,
       });
@@ -625,7 +807,7 @@ async function startServer() {
         res.status(404).json({ error: 'Company not found' });
         return;
       }
-      await writeAudit(req.currentUser!.id, 'COMPANY_UPDATED', 'Company', id);
+      queueAudit(req.currentUser!.id, 'COMPANY_UPDATED', 'Company', id);
       res.json(updated);
     } catch (err) {
       console.error('Update company error:', err);
@@ -657,7 +839,7 @@ async function startServer() {
       }
 
       await db.delete(companies).where(eq(companies.id, id));
-      await writeAudit(req.currentUser!.id, 'COMPANY_DELETED', 'Company', id, {
+      queueAudit(req.currentUser!.id, 'COMPANY_DELETED', 'Company', id, {
         nameEn: existing.nameEn,
         deletedAgentCount: companyAgents.length,
       });
@@ -740,7 +922,7 @@ async function startServer() {
           res.status(404).json({ error: 'CV template not found for this company' });
           return;
         }
-        await writeAudit(req.currentUser!.id, 'CV_TEMPLATE_UPDATED', 'CompanyCvTemplate', updated.id, {
+        queueAudit(req.currentUser!.id, 'CV_TEMPLATE_UPDATED', 'CompanyCvTemplate', updated.id, {
           companyId,
         });
         res.json(updated);
@@ -813,11 +995,12 @@ async function startServer() {
       }
 
       const id = `usr_${crypto.randomUUID().slice(0, 10)}`;
+      const passwordHash = await hashPasswordAsync(parsed.data.password);
       await db.insert(users).values({
         id,
         fullName: parsed.data.fullName,
         email: normalizedEmail,
-        passwordHash: hashPassword(parsed.data.password),
+        passwordHash,
         encryptedPassword: encryptPasswordForAdmin(parsed.data.password),
         role: 'AGENT',
         companyId: company.id,
@@ -826,7 +1009,7 @@ async function startServer() {
 
       const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1);
 
-      await writeAudit(req.currentUser!.id, 'AGENT_CREATED', 'User', id, {
+      queueAudit(req.currentUser!.id, 'AGENT_CREATED', 'User', id, {
         companyId: company.id,
         email: normalizedEmail,
       });
@@ -897,11 +1080,12 @@ async function startServer() {
       }
 
       const id = `usr_${crypto.randomUUID().slice(0, 10)}`;
+      const passwordHash = await hashPasswordAsync(parsed.data.password);
       await db.insert(users).values({
         id,
         fullName: parsed.data.fullName,
         email: normalizedEmail,
-        passwordHash: hashPassword(parsed.data.password),
+        passwordHash,
         encryptedPassword: encryptPasswordForAdmin(parsed.data.password),
         role: 'EMPLOYEE',
         companyId: null,
@@ -910,7 +1094,7 @@ async function startServer() {
 
       const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1);
 
-      await writeAudit(req.currentUser!.id, 'EMPLOYEE_CREATED', 'User', id, {
+      queueAudit(req.currentUser!.id, 'EMPLOYEE_CREATED', 'User', id, {
         email: normalizedEmail,
       });
 
@@ -994,14 +1178,15 @@ async function startServer() {
       };
 
       if (parsed.data.password) {
-        updateValues.passwordHash = hashPassword(parsed.data.password);
+        updateValues.passwordHash = await hashPasswordAsync(parsed.data.password);
         updateValues.encryptedPassword = encryptPasswordForAdmin(parsed.data.password);
       }
 
       await db.update(users).set(updateValues).where(eq(users.id, id));
+      invalidateUserAuthCache(id);
       const [updated] = await db.select().from(users).where(eq(users.id, id)).limit(1);
 
-      await writeAudit(req.currentUser!.id, 'USER_UPDATED_BY_ADMIN', 'User', id, {
+      queueAudit(req.currentUser!.id, 'USER_UPDATED_BY_ADMIN', 'User', id, {
         email: normalizedEmail,
         passwordChanged: Boolean(parsed.data.password),
         role: existing.role,
@@ -1038,7 +1223,7 @@ async function startServer() {
         return;
       }
       await deleteUserSafely(id, req.currentUser!.id);
-      await writeAudit(req.currentUser!.id, 'USER_DELETED', 'User', id, {
+      queueAudit(req.currentUser!.id, 'USER_DELETED', 'User', id, {
         fullName: existing.fullName,
         email: existing.email,
         role: existing.role,
@@ -1067,7 +1252,8 @@ async function startServer() {
         .update(users)
         .set({ isActive: nextActive, updatedAt: new Date() })
         .where(eq(users.id, id));
-      await writeAudit(req.currentUser!.id, 'USER_STATUS_TOGGLED', 'User', id, {
+      invalidateUserAuthCache(id);
+      queueAudit(req.currentUser!.id, 'USER_STATUS_TOGGLED', 'User', id, {
         isActive: nextActive,
       });
       res.json({ id: existing.id, isActive: nextActive });
@@ -1079,39 +1265,41 @@ async function startServer() {
 
   app.get('/api/admin/logs', requireAuth, requireRole('ADMIN'), async (_req, res) => {
     try {
-      const downloads = await db
-        .select({
-          id: cvDownloadLogs.id,
-          language: cvDownloadLogs.language,
-          format: cvDownloadLogs.format,
-          downloadedAt: cvDownloadLogs.downloadedAt,
-          workerCode: workers.workerCode,
-          workerNameEn: workers.fullNameEn,
-          agentName: users.fullName,
-          companyNameEn: companies.nameEn,
-        })
-        .from(cvDownloadLogs)
-        .innerJoin(workers, eq(cvDownloadLogs.workerId, workers.id))
-        .innerJoin(users, eq(cvDownloadLogs.agentId, users.id))
-        .innerJoin(companies, eq(cvDownloadLogs.companyId, companies.id))
-        .orderBy(desc(cvDownloadLogs.downloadedAt))
-        .limit(100);
+      const [downloads, audits] = await Promise.all([
+        db
+          .select({
+            id: cvDownloadLogs.id,
+            language: cvDownloadLogs.language,
+            format: cvDownloadLogs.format,
+            downloadedAt: cvDownloadLogs.downloadedAt,
+            workerCode: workers.workerCode,
+            workerNameEn: workers.fullNameEn,
+            agentName: users.fullName,
+            companyNameEn: companies.nameEn,
+          })
+          .from(cvDownloadLogs)
+          .innerJoin(workers, eq(cvDownloadLogs.workerId, workers.id))
+          .innerJoin(users, eq(cvDownloadLogs.agentId, users.id))
+          .innerJoin(companies, eq(cvDownloadLogs.companyId, companies.id))
+          .orderBy(desc(cvDownloadLogs.downloadedAt))
+          .limit(100),
 
-      const audits = await db
-        .select({
-          id: auditLogs.id,
-          action: auditLogs.action,
-          entityType: auditLogs.entityType,
-          entityId: auditLogs.entityId,
-          metadata: auditLogs.metadata,
-          createdAt: auditLogs.createdAt,
-          actorName: users.fullName,
-          actorRole: users.role,
-        })
-        .from(auditLogs)
-        .leftJoin(users, eq(auditLogs.actorId, users.id))
-        .orderBy(desc(auditLogs.createdAt))
-        .limit(100);
+        db
+          .select({
+            id: auditLogs.id,
+            action: auditLogs.action,
+            entityType: auditLogs.entityType,
+            entityId: auditLogs.entityId,
+            metadata: auditLogs.metadata,
+            createdAt: auditLogs.createdAt,
+            actorName: users.fullName,
+            actorRole: users.role,
+          })
+          .from(auditLogs)
+          .leftJoin(users, eq(auditLogs.actorId, users.id))
+          .orderBy(desc(auditLogs.createdAt))
+          .limit(100),
+      ]);
 
       res.json({ downloads, audits });
     } catch (err) {
@@ -1125,34 +1313,319 @@ async function startServer() {
     '/api/employee/overview',
     requireAuth,
     requireRole('ADMIN', 'EMPLOYEE'),
-    async (_req, res) => {
+    async (req: AuthRequest, res) => {
       try {
-        const allWorkers = await db
-          .select({
-            id: workers.id,
-            workerCode: workers.workerCode,
-            fullNameEn: workers.fullNameEn,
-            occupationCode: workers.occupationCode,
-            status: workers.status,
-            facePhotoPath: workers.facePhotoPath,
-            updatedAt: workers.updatedAt,
-          })
-          .from(workers)
-          .orderBy(desc(workers.updatedAt));
+        const scope = req.query.scope === 'mine' ? 'mine' : 'all';
+        const userId = req.currentUser!.id;
+        const scopeWhere = scope === 'mine' ? eq(workers.registeredById, userId) : undefined;
+
+        const [
+          scopedWorkerRows,
+          docCounts,
+          allDraftRows,
+          recentAuditRows,
+          lastLoginRows,
+        ] = await Promise.all([
+          db
+            .select({
+              id: workers.id,
+              workerCode: workers.workerCode,
+              status: workers.status,
+              fullNameEn: workers.fullNameEn,
+              fullNameAr: workers.fullNameAr,
+              dateOfBirth: workers.dateOfBirth,
+              gender: workers.gender,
+              nationality: workers.nationality,
+              religion: workers.religion,
+              maritalStatus: workers.maritalStatus,
+              placeOfBirthEn: workers.placeOfBirthEn,
+              heightCm: workers.heightCm,
+              weightKg: workers.weightKg,
+              phoneNumber: workers.phoneNumber,
+              passportNumber: workers.passportNumber,
+              passportIssueDate: workers.passportIssueDate,
+              passportExpiryDate: workers.passportExpiryDate,
+              occupationCode: workers.occupationCode,
+              expectedSalarySar: workers.expectedSalarySar,
+              educationCode: workers.educationCode,
+              facePhotoPath: workers.facePhotoPath,
+              fullBodyPhotoPath: workers.fullBodyPhotoPath,
+              registeredById: workers.registeredById,
+              updatedAt: workers.updatedAt,
+            })
+            .from(workers)
+            .where(scopeWhere)
+            .orderBy(desc(workers.updatedAt)),
+
+          db
+            .select({
+              workerId: workerDocuments.workerId,
+              count: count(),
+            })
+            .from(workerDocuments)
+            .groupBy(workerDocuments.workerId),
+
+          db
+            .select({ count: count() })
+            .from(workers)
+            .where(eq(workers.status, 'DRAFT')),
+
+          db
+            .select({
+              id: auditLogs.id,
+              action: auditLogs.action,
+              entityType: auditLogs.entityType,
+              entityId: auditLogs.entityId,
+              metadata: auditLogs.metadata,
+              createdAt: auditLogs.createdAt,
+              actorName: users.fullName,
+            })
+            .from(auditLogs)
+            .leftJoin(users, eq(auditLogs.actorId, users.id))
+            .where(
+              inArray(auditLogs.action, [
+                'WORKER_PUBLISHED',
+                'WORKER_CONTRACTED',
+                'WORKER_CREATED',
+                'WORKER_UPDATED',
+                'WORKER_DOCUMENT_UPLOADED',
+              ])
+            )
+            .orderBy(desc(auditLogs.createdAt))
+            .limit(12),
+
+          db
+            .select({ createdAt: auditLogs.createdAt })
+            .from(auditLogs)
+            .where(and(eq(auditLogs.actorId, userId), eq(auditLogs.action, 'USER_LOGIN')))
+            .orderBy(desc(auditLogs.createdAt))
+            .limit(2),
+        ]);
+
+        const docCountMap = new Map(docCounts.map((d) => [d.workerId, Number(d.count)]));
+        const counts = {
+          total: 0,
+          DRAFT: 0,
+          PUBLISHED: 0,
+          UNPUBLISHED: 0,
+          CONTRACTED: 0,
+          recentlyUpdated7d: 0,
+        };
+        const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+
+        const enrichedForCompletion = scopedWorkerRows.map((w) => {
+          counts.total += 1;
+          if (w.status === 'DRAFT') counts.DRAFT += 1;
+          else if (w.status === 'PUBLISHED') counts.PUBLISHED += 1;
+          else if (w.status === 'UNPUBLISHED') counts.UNPUBLISHED += 1;
+          else if (w.status === 'CONTRACTED') counts.CONTRACTED += 1;
+
+          if (w.updatedAt && new Date(w.updatedAt).getTime() >= sevenDaysAgo) {
+            counts.recentlyUpdated7d += 1;
+          }
+
+          return {
+            ...w,
+            documentCount: docCountMap.get(w.id) ?? 0,
+          };
+        });
+
+        const completion = computeFleetCompletionSummary(enrichedForCompletion);
+        const notifications = buildEmployeeNotifications({
+          workers: enrichedForCompletion,
+          recentAudits: recentAuditRows,
+        });
+
+        const recentWorkers = enrichedForCompletion.slice(0, 8).map((w) => {
+          const evalRes = evaluateWorkerCompletion(w);
+          return {
+            id: w.id,
+            workerCode: w.workerCode,
+            fullNameEn: w.fullNameEn,
+            fullNameAr: w.fullNameAr,
+            nationality: w.nationality || 'Bangladeshi',
+            educationCode: w.educationCode,
+            occupationCode: w.occupationCode,
+            status: w.status,
+            readyToPublish: evalRes.readyToPublish,
+            completionPercent: evalRes.percent,
+            documentCount: w.documentCount,
+            facePhotoPath: w.facePhotoPath,
+            updatedAt: w.updatedAt,
+          };
+        });
+
+        // Pick previous login timestamp if available, otherwise latest login
+        const lastLoginAt =
+          (lastLoginRows[1]?.createdAt ?? lastLoginRows[0]?.createdAt ?? new Date()).toISOString();
 
         res.json({
-          counts: {
-            total: allWorkers.length,
-            DRAFT: allWorkers.filter((w) => w.status === 'DRAFT').length,
-            PUBLISHED: allWorkers.filter((w) => w.status === 'PUBLISHED').length,
-            UNPUBLISHED: allWorkers.filter((w) => w.status === 'UNPUBLISHED').length,
-            CONTRACTED: allWorkers.filter((w) => w.status === 'CONTRACTED').length,
-          },
-          recentWorkers: allWorkers.slice(0, 6),
+          scope,
+          counts,
+          sidebarDraftCount: Number(allDraftRows[0]?.count ?? 0),
+          completion,
+          recentWorkers,
+          notifications,
+          lastLoginAt,
         });
       } catch (err) {
         console.error('Employee overview error:', err);
         res.status(500).json({ error: 'Failed to load worker summary' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/employee/documents',
+    requireAuth,
+    requireRole('ADMIN', 'EMPLOYEE'),
+    async (req, res) => {
+      try {
+        const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+        const [docRows, workerRows] = await Promise.all([
+          db
+            .select({
+              id: workerDocuments.id,
+              workerId: workerDocuments.workerId,
+              docType: workerDocuments.docType,
+              fileName: workerDocuments.fileName,
+              filePath: workerDocuments.filePath,
+              expiryDate: workerDocuments.expiryDate,
+              createdAt: workerDocuments.createdAt,
+              workerCode: workers.workerCode,
+              workerNameEn: workers.fullNameEn,
+              workerNameAr: workers.fullNameAr,
+              workerStatus: workers.status,
+              workerFacePhoto: workers.facePhotoPath,
+            })
+            .from(workerDocuments)
+            .innerJoin(workers, eq(workerDocuments.workerId, workers.id))
+            .orderBy(desc(workerDocuments.createdAt)),
+
+          db
+            .select({
+              id: workers.id,
+              workerCode: workers.workerCode,
+              fullNameEn: workers.fullNameEn,
+              fullNameAr: workers.fullNameAr,
+              status: workers.status,
+              passportNumber: workers.passportNumber,
+              passportExpiryDate: workers.passportExpiryDate,
+              facePhotoPath: workers.facePhotoPath,
+              occupationCode: workers.occupationCode,
+              updatedAt: workers.updatedAt,
+            })
+            .from(workers)
+            .orderBy(desc(workers.updatedAt)),
+        ]);
+
+        const docCountByWorker = new Map<string, number>();
+        for (const d of docRows) {
+          docCountByWorker.set(d.workerId, (docCountByWorker.get(d.workerId) ?? 0) + 1);
+        }
+
+        const in180Days = Date.now() + 180 * 24 * 60 * 60 * 1000;
+        const missingDocWorkers = workerRows
+          .filter((w) => w.status !== 'CONTRACTED' && (docCountByWorker.get(w.id) ?? 0) === 0)
+          .filter((w) =>
+            search
+              ? w.fullNameEn.toLowerCase().includes(search) ||
+                w.workerCode.toLowerCase().includes(search) ||
+                w.passportNumber.toLowerCase().includes(search)
+              : true
+          );
+
+        const expiringPassportWorkers = workerRows
+          .filter((w) => {
+            if (w.status === 'CONTRACTED' || !w.passportExpiryDate) return false;
+            const exp = new Date(w.passportExpiryDate).getTime();
+            return !Number.isNaN(exp) && exp <= in180Days;
+          })
+          .filter((w) =>
+            search
+              ? w.fullNameEn.toLowerCase().includes(search) ||
+                w.workerCode.toLowerCase().includes(search) ||
+                w.passportNumber.toLowerCase().includes(search)
+              : true
+          );
+
+        const documents = search
+          ? docRows.filter(
+              (d) =>
+                d.workerNameEn.toLowerCase().includes(search) ||
+                d.workerCode.toLowerCase().includes(search) ||
+                d.fileName.toLowerCase().includes(search) ||
+                d.docType.toLowerCase().includes(search)
+            )
+          : docRows;
+
+        res.json({
+          summary: {
+            totalFiles: docRows.length,
+            missingDocsCount: workerRows.filter(
+              (w) => w.status !== 'CONTRACTED' && (docCountByWorker.get(w.id) ?? 0) === 0
+            ).length,
+            expiringPassportsCount: workerRows.filter((w) => {
+              if (w.status === 'CONTRACTED' || !w.passportExpiryDate) return false;
+              const exp = new Date(w.passportExpiryDate).getTime();
+              return !Number.isNaN(exp) && exp <= in180Days;
+            }).length,
+          },
+          documents,
+          missingDocWorkers,
+          expiringPassportWorkers,
+          workersCatalog: workerRows.map((w) => ({
+            id: w.id,
+            workerCode: w.workerCode,
+            fullNameEn: w.fullNameEn,
+            status: w.status,
+          })),
+        });
+      } catch (err) {
+        console.error('Employee documents list error:', err);
+        res.status(500).json({ error: 'Failed to load compliance documents vault' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/employee/activities',
+    requireAuth,
+    requireRole('ADMIN', 'EMPLOYEE'),
+    async (req: AuthRequest, res) => {
+      try {
+        const scope = req.query.scope === 'all' ? 'all' : 'mine';
+        const actionFilter = typeof req.query.action === 'string' ? req.query.action.trim() : '';
+
+        const conditions = [];
+        if (scope === 'mine') {
+          conditions.push(eq(auditLogs.actorId, req.currentUser!.id));
+        }
+        if (actionFilter && actionFilter !== 'ALL') {
+          conditions.push(eq(auditLogs.action, actionFilter));
+        }
+
+        const rows = await db
+          .select({
+            id: auditLogs.id,
+            action: auditLogs.action,
+            entityType: auditLogs.entityType,
+            entityId: auditLogs.entityId,
+            metadata: auditLogs.metadata,
+            createdAt: auditLogs.createdAt,
+            actorName: users.fullName,
+            actorRole: users.role,
+          })
+          .from(auditLogs)
+          .leftJoin(users, eq(auditLogs.actorId, users.id))
+          .where(conditions.length > 0 ? and(...conditions) : undefined)
+          .orderBy(desc(auditLogs.createdAt))
+          .limit(60);
+
+        res.json({ scope, activities: rows });
+      } catch (err) {
+        console.error('Employee activities error:', err);
+        res.status(500).json({ error: 'Failed to load activity history' });
       }
     }
   );
@@ -1179,13 +1652,17 @@ async function startServer() {
     }
   );
 
-  app.get('/api/workers', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), async (req, res) => {
+  app.get('/api/workers', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), async (req: AuthRequest, res) => {
     try {
       const status = typeof req.query.status === 'string' ? req.query.status : '';
       const occupation = typeof req.query.occupation === 'string' ? req.query.occupation : '';
+      const scope = req.query.scope === 'mine' ? 'mine' : 'all';
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
       const conditions = [];
+      if (scope === 'mine') {
+        conditions.push(eq(workers.registeredById, req.currentUser!.id));
+      }
       if (status && ['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED'].includes(status)) {
         conditions.push(eq(workers.status, status as 'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED' | 'CONTRACTED'));
       }
@@ -1197,46 +1674,52 @@ async function startServer() {
         conditions.push(
           or(
             like(workers.fullNameEn, pattern),
+            like(workers.fullNameAr, pattern),
             like(workers.workerCode, pattern),
-            like(workers.passportNumber, pattern)
+            like(workers.passportNumber, pattern),
+            like(workers.nationality, pattern)
           )
         );
       }
 
-      const rows = await db
-        .select({
-          id: workers.id,
-          workerCode: workers.workerCode,
-          status: workers.status,
-          fullNameEn: workers.fullNameEn,
-          fullNameAr: workers.fullNameAr,
-          dateOfBirth: workers.dateOfBirth,
-          gender: workers.gender,
-          religion: workers.religion,
-          maritalStatus: workers.maritalStatus,
-          passportNumber: workers.passportNumber,
-          occupationCode: workers.occupationCode,
-          expectedSalarySar: workers.expectedSalarySar,
-          experienceYears: workers.experienceYears,
-          facePhotoPath: workers.facePhotoPath,
-          fullBodyPhotoPath: workers.fullBodyPhotoPath,
-          contractedCompanyId: workers.contractedCompanyId,
-          contractedAt: workers.contractedAt,
-          updatedAt: workers.updatedAt,
-          contractedCompanyName: companies.nameEn,
-        })
-        .from(workers)
-        .leftJoin(companies, eq(workers.contractedCompanyId, companies.id))
-        .where(conditions.length > 0 ? and(...conditions) : undefined)
-        .orderBy(desc(workers.updatedAt));
+      const [rows, docCounts] = await Promise.all([
+        db
+          .select({
+            id: workers.id,
+            workerCode: workers.workerCode,
+            status: workers.status,
+            fullNameEn: workers.fullNameEn,
+            fullNameAr: workers.fullNameAr,
+            dateOfBirth: workers.dateOfBirth,
+            gender: workers.gender,
+            nationality: workers.nationality,
+            religion: workers.religion,
+            maritalStatus: workers.maritalStatus,
+            passportNumber: workers.passportNumber,
+            occupationCode: workers.occupationCode,
+            educationCode: workers.educationCode,
+            expectedSalarySar: workers.expectedSalarySar,
+            experienceYears: workers.experienceYears,
+            facePhotoPath: workers.facePhotoPath,
+            fullBodyPhotoPath: workers.fullBodyPhotoPath,
+            contractedCompanyId: workers.contractedCompanyId,
+            contractedAt: workers.contractedAt,
+            updatedAt: workers.updatedAt,
+            contractedCompanyName: companies.nameEn,
+          })
+          .from(workers)
+          .leftJoin(companies, eq(workers.contractedCompanyId, companies.id))
+          .where(conditions.length > 0 ? and(...conditions) : undefined)
+          .orderBy(desc(workers.updatedAt)),
 
-      const docCounts = await db
-        .select({
-          workerId: workerDocuments.workerId,
-          count: count(),
-        })
-        .from(workerDocuments)
-        .groupBy(workerDocuments.workerId);
+        db
+          .select({
+            workerId: workerDocuments.workerId,
+            count: count(),
+          })
+          .from(workerDocuments)
+          .groupBy(workerDocuments.workerId),
+      ]);
       const docCountMap = new Map(docCounts.map((d) => [d.workerId, Number(d.count)]));
 
       res.json(
@@ -1255,29 +1738,34 @@ async function startServer() {
   app.get('/api/workers/:id', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), async (req, res) => {
     try {
       const id = String(req.params.id);
-      const [worker] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
-      if (!worker) {
+      const [workerRows, documents] = await Promise.all([
+        db
+          .select({
+            worker: workers,
+            contractedCompany: companies,
+          })
+          .from(workers)
+          .leftJoin(companies, eq(workers.contractedCompanyId, companies.id))
+          .where(eq(workers.id, id))
+          .limit(1),
+
+        db
+          .select()
+          .from(workerDocuments)
+          .where(eq(workerDocuments.workerId, id))
+          .orderBy(desc(workerDocuments.createdAt)),
+      ]);
+
+      if (workerRows.length === 0) {
         res.status(404).json({ error: 'Worker not found' });
         return;
       }
 
-      const documents = await db
-        .select()
-        .from(workerDocuments)
-        .where(eq(workerDocuments.workerId, id))
-        .orderBy(desc(workerDocuments.createdAt));
-
-      let contractedCompany = null;
-      if (worker.contractedCompanyId) {
-        const [comp] = await db
-          .select()
-          .from(companies)
-          .where(eq(companies.id, worker.contractedCompanyId))
-          .limit(1);
-        contractedCompany = comp ?? null;
-      }
-
-      res.json({ worker, documents, contractedCompany });
+      res.json({
+        worker: workerRows[0].worker,
+        documents,
+        contractedCompany: workerRows[0].contractedCompany ?? null,
+      });
     } catch (err) {
       console.error('Fetch worker detail error:', err);
       res.status(500).json({ error: 'Failed to load worker details' });
@@ -1304,14 +1792,27 @@ async function startServer() {
         return;
       }
 
-      const autoAr = await translateWorkerFieldsToArabic({
-        fullNameEn: data.fullNameEn,
-        placeOfBirthEn: data.placeOfBirthEn,
-        notesEn: data.notesEn,
-      });
+      const needsArabicAutoFill =
+        !data.fullNameAr?.trim() ||
+        Boolean(data.placeOfBirthEn?.trim() && !data.placeOfBirthAr?.trim()) ||
+        Boolean(data.notesEn?.trim() && !data.notesAr?.trim());
+
+      const [autoAr, workerCode] = await Promise.all([
+        needsArabicAutoFill
+          ? translateWorkerFieldsToArabic({
+              fullNameEn: data.fullNameEn,
+              placeOfBirthEn: data.placeOfBirthEn,
+              notesEn: data.notesEn,
+            })
+          : Promise.resolve({
+              fullNameAr: data.fullNameAr?.trim() || '',
+              placeOfBirthAr: data.placeOfBirthAr?.trim() || '',
+              notesAr: data.notesAr?.trim() || '',
+            }),
+        generateNextWorkerCode(),
+      ]);
 
       const id = `wkr_${crypto.randomUUID().slice(0, 10)}`;
-      const workerCode = await generateNextWorkerCode();
 
       await db.insert(workers).values({
         id,
@@ -1353,7 +1854,7 @@ async function startServer() {
 
       const [created] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
 
-      await writeAudit(req.currentUser!.id, 'WORKER_CREATED', 'Worker', id, {
+      queueAudit(req.currentUser!.id, 'WORKER_CREATED', 'Worker', id, {
         workerCode,
         status: created.status,
       });
@@ -1398,13 +1899,21 @@ async function startServer() {
       let placeOfBirthAr = data.placeOfBirthAr?.trim() || '';
       let notesAr = data.notesAr?.trim() || '';
 
-      if (!fullNameAr || data.fullNameEn !== existing.fullNameEn) {
+      const needsAutoTranslate =
+        !fullNameAr ||
+        Boolean(data.placeOfBirthEn?.trim() && !placeOfBirthAr) ||
+        Boolean(data.notesEn?.trim() && !notesAr) ||
+        (data.fullNameEn !== existing.fullNameEn && fullNameAr === (existing.fullNameAr ?? '').trim());
+
+      if (needsAutoTranslate) {
         const autoAr = await translateWorkerFieldsToArabic({
           fullNameEn: data.fullNameEn,
           placeOfBirthEn: data.placeOfBirthEn,
           notesEn: data.notesEn,
         });
-        if (!fullNameAr) fullNameAr = autoAr.fullNameAr;
+        if (!fullNameAr || (data.fullNameEn !== existing.fullNameEn && fullNameAr === (existing.fullNameAr ?? '').trim())) {
+          fullNameAr = autoAr.fullNameAr;
+        }
         if (!placeOfBirthAr) placeOfBirthAr = autoAr.placeOfBirthAr;
         if (!notesAr) notesAr = autoAr.notesAr;
       }
@@ -1450,7 +1959,7 @@ async function startServer() {
 
       const [updated] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
 
-      await writeAudit(req.currentUser!.id, 'WORKER_UPDATED', 'Worker', id, {
+      queueAudit(req.currentUser!.id, 'WORKER_UPDATED', 'Worker', id, {
         workerCode: updated.workerCode,
         status: updated.status,
       });
@@ -1480,15 +1989,14 @@ async function startServer() {
         }
 
         const files = req.files as Record<string, Express.Multer.File[]> | undefined;
-        let facePhotoPath = existing.facePhotoPath;
-        let fullBodyPhotoPath = existing.fullBodyPhotoPath;
-
-        if (files?.facePhoto?.[0]) {
-          facePhotoPath = await saveOptimizedPhoto(files.facePhoto[0].buffer, 'face', id);
-        }
-        if (files?.fullBodyPhoto?.[0]) {
-          fullBodyPhotoPath = await saveOptimizedPhoto(files.fullBodyPhoto[0].buffer, 'full', id);
-        }
+        const [facePhotoPath, fullBodyPhotoPath] = await Promise.all([
+          files?.facePhoto?.[0]
+            ? saveOptimizedPhoto(files.facePhoto[0].buffer, 'face', id)
+            : Promise.resolve(existing.facePhotoPath),
+          files?.fullBodyPhoto?.[0]
+            ? saveOptimizedPhoto(files.fullBodyPhoto[0].buffer, 'full', id)
+            : Promise.resolve(existing.fullBodyPhotoPath),
+        ]);
 
         await db
           .update(workers)
@@ -1544,7 +2052,7 @@ async function startServer() {
           .where(eq(workerDocuments.id, docId))
           .limit(1);
 
-        await writeAudit(req.currentUser!.id, 'DOCUMENT_UPLOADED', 'WorkerDocument', doc.id, {
+        queueAudit(req.currentUser!.id, 'DOCUMENT_UPLOADED', 'WorkerDocument', doc.id, {
           workerId,
           docType,
         });
@@ -1611,7 +2119,7 @@ async function startServer() {
 
         const [updated] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
 
-        await writeAudit(req.currentUser!.id, `WORKER_${nextStatus}`, 'Worker', id, {
+        queueAudit(req.currentUser!.id, `WORKER_${nextStatus}`, 'Worker', id, {
           workerCode: updated.workerCode,
         });
 
@@ -1666,7 +2174,7 @@ async function startServer() {
 
         const [updated] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
 
-        await writeAudit(req.currentUser!.id, 'WORKER_CONTRACTED', 'Worker', id, {
+        queueAudit(req.currentUser!.id, 'WORKER_CONTRACTED', 'Worker', id, {
           workerCode: updated.workerCode,
           contractedCompanyId: company.id,
         });
@@ -1682,55 +2190,73 @@ async function startServer() {
   // ── AGENT CANDIDATE PORTAL & CV ENGINE ─────────────────────────────────────
   app.get('/api/agent/overview', requireAuth, requireRole('AGENT'), async (req: AuthRequest, res) => {
     try {
-      const published = await db
-        .select({ occupationCode: workers.occupationCode })
-        .from(workers)
-        .where(eq(workers.status, 'PUBLISHED'));
+      const agentId = req.currentUser!.id;
+      const [publishedByOcc, recentDownloads, customerGroups, shareCountRows] = await Promise.all([
+        db
+          .select({
+            occupationCode: workers.occupationCode,
+            count: count(),
+          })
+          .from(workers)
+          .where(eq(workers.status, 'PUBLISHED'))
+          .groupBy(workers.occupationCode),
 
+        db
+          .select({
+            id: cvDownloadLogs.id,
+            language: cvDownloadLogs.language,
+            format: cvDownloadLogs.format,
+            downloadedAt: cvDownloadLogs.downloadedAt,
+            workerId: workers.id,
+            workerCode: workers.workerCode,
+            fullNameEn: workers.fullNameEn,
+            occupationCode: workers.occupationCode,
+          })
+          .from(cvDownloadLogs)
+          .innerJoin(workers, eq(cvDownloadLogs.workerId, workers.id))
+          .where(eq(cvDownloadLogs.agentId, agentId))
+          .orderBy(desc(cvDownloadLogs.downloadedAt))
+          .limit(8),
+
+        db
+          .select({
+            whatsappStatus: agentCustomers.whatsappStatus,
+            count: count(),
+          })
+          .from(agentCustomers)
+          .where(eq(agentCustomers.agentId, agentId))
+          .groupBy(agentCustomers.whatsappStatus),
+
+        db
+          .select({ value: count() })
+          .from(cvShareLogs)
+          .where(and(eq(cvShareLogs.agentId, agentId), eq(cvShareLogs.status, 'SENT'))),
+      ]);
+
+      let publishedCount = 0;
       const byOccupation: Record<string, number> = {};
-      for (const w of published) {
-        byOccupation[w.occupationCode] = (byOccupation[w.occupationCode] ?? 0) + 1;
+      for (const row of publishedByOcc) {
+        const cnt = Number(row.count);
+        publishedCount += cnt;
+        byOccupation[row.occupationCode] = cnt;
       }
 
-      const recentDownloads = await db
-        .select({
-          id: cvDownloadLogs.id,
-          language: cvDownloadLogs.language,
-          format: cvDownloadLogs.format,
-          downloadedAt: cvDownloadLogs.downloadedAt,
-          workerId: workers.id,
-          workerCode: workers.workerCode,
-          fullNameEn: workers.fullNameEn,
-          occupationCode: workers.occupationCode,
-        })
-        .from(cvDownloadLogs)
-        .innerJoin(workers, eq(cvDownloadLogs.workerId, workers.id))
-        .where(eq(cvDownloadLogs.agentId, req.currentUser!.id))
-        .orderBy(desc(cvDownloadLogs.downloadedAt))
-        .limit(8);
-
-      const agentCustomersRows = await db
-        .select({
-          id: agentCustomers.id,
-          whatsappStatus: agentCustomers.whatsappStatus,
-        })
-        .from(agentCustomers)
-        .where(eq(agentCustomers.agentId, req.currentUser!.id));
-
-      const shareCountRows = await db
-        .select({ value: count() })
-        .from(cvShareLogs)
-        .where(
-          and(eq(cvShareLogs.agentId, req.currentUser!.id), eq(cvShareLogs.status, 'SENT'))
-        );
+      let customerCount = 0;
+      let verifiedCustomerCount = 0;
+      for (const row of customerGroups) {
+        const cnt = Number(row.count);
+        customerCount += cnt;
+        if (row.whatsappStatus === 'VERIFIED') {
+          verifiedCustomerCount += cnt;
+        }
+      }
 
       res.json({
-        publishedCount: published.length,
+        publishedCount,
         byOccupation,
         recentDownloads,
-        customerCount: agentCustomersRows.length,
-        verifiedCustomerCount: agentCustomersRows.filter((c) => c.whatsappStatus === 'VERIFIED')
-          .length,
+        customerCount,
+        verifiedCustomerCount,
         whatsappSentCount: Number(shareCountRows[0]?.value ?? 0),
       });
     } catch (err) {
@@ -1745,7 +2271,51 @@ async function startServer() {
     requireRole('AGENT', 'ADMIN', 'EMPLOYEE'),
     async (req, res) => {
       try {
-        // Strict isolation: PUBLISHED only
+        const searchRaw = String(req.query.search || '').trim();
+        const search = searchRaw.toLowerCase();
+        const occupation = String(req.query.occupation || '').trim();
+        const religion = String(req.query.religion || '').trim();
+        const maritalStatus = String(req.query.maritalStatus || '').trim();
+        const gender = String(req.query.gender || '').trim();
+        const arabicLevel = String(req.query.arabicLevel || '').trim();
+        const englishLevel = String(req.query.englishLevel || '').trim();
+        const skill = String(req.query.skill || '').trim();
+        const minAge = req.query.minAge ? Number(req.query.minAge) : null;
+        const maxAge = req.query.maxAge ? Number(req.query.maxAge) : null;
+        const minExp = req.query.minExp ? Number(req.query.minExp) : null;
+
+        // Strict isolation: PUBLISHED only + push filters to SQL
+        const conditions = [eq(workers.status, 'PUBLISHED')];
+        if (occupation) conditions.push(eq(workers.occupationCode, occupation));
+        if (religion) conditions.push(eq(workers.religion, religion));
+        if (maritalStatus) conditions.push(eq(workers.maritalStatus, maritalStatus));
+        if (gender) conditions.push(eq(workers.gender, gender));
+        if (arabicLevel) conditions.push(eq(workers.arabicLevel, arabicLevel));
+        if (englishLevel) conditions.push(eq(workers.englishLevel, englishLevel));
+        if (minExp !== null && !Number.isNaN(minExp) && minExp > 0) {
+          conditions.push(gte(workers.experienceYears, minExp));
+        }
+        if (searchRaw) {
+          const pattern = `%${searchRaw}%`;
+          conditions.push(
+            or(like(workers.fullNameEn, pattern), like(workers.workerCode, pattern))!
+          );
+        }
+
+        const now = new Date();
+        if (minAge !== null && !Number.isNaN(minAge) && minAge > 0) {
+          const maxDob = new Date(
+            Date.UTC(now.getUTCFullYear() - minAge, now.getUTCMonth(), now.getUTCDate() + 1)
+          );
+          conditions.push(lte(workers.dateOfBirth, maxDob));
+        }
+        if (maxAge !== null && !Number.isNaN(maxAge) && maxAge > 0) {
+          const minDob = new Date(
+            Date.UTC(now.getUTCFullYear() - maxAge - 1, now.getUTCMonth(), now.getUTCDate() - 1)
+          );
+          conditions.push(gte(workers.dateOfBirth, minDob));
+        }
+
         const rows = await db
           .select({
             id: workers.id,
@@ -1776,20 +2346,8 @@ async function startServer() {
             updatedAt: workers.updatedAt,
           })
           .from(workers)
-          .where(eq(workers.status, 'PUBLISHED'))
+          .where(and(...conditions))
           .orderBy(desc(workers.updatedAt));
-
-        const search = String(req.query.search || '').trim().toLowerCase();
-        const occupation = String(req.query.occupation || '');
-        const religion = String(req.query.religion || '');
-        const maritalStatus = String(req.query.maritalStatus || '');
-        const gender = String(req.query.gender || '');
-        const arabicLevel = String(req.query.arabicLevel || '');
-        const englishLevel = String(req.query.englishLevel || '');
-        const skill = String(req.query.skill || '');
-        const minAge = req.query.minAge ? Number(req.query.minAge) : null;
-        const maxAge = req.query.maxAge ? Number(req.query.maxAge) : null;
-        const minExp = req.query.minExp ? Number(req.query.minExp) : null;
 
         const enriched = rows
           .map((r) => ({ ...r, age: calculateAge(r.dateOfBirth) }))
@@ -1801,15 +2359,8 @@ async function startServer() {
             ) {
               return false;
             }
-            if (occupation && r.occupationCode !== occupation) return false;
-            if (religion && r.religion !== religion) return false;
-            if (maritalStatus && r.maritalStatus !== maritalStatus) return false;
-            if (gender && r.gender !== gender) return false;
-            if (arabicLevel && r.arabicLevel !== arabicLevel) return false;
-            if (englishLevel && r.englishLevel !== englishLevel) return false;
             if (minAge !== null && !Number.isNaN(minAge) && r.age < minAge) return false;
             if (maxAge !== null && !Number.isNaN(maxAge) && r.age > maxAge) return false;
-            if (minExp !== null && !Number.isNaN(minExp) && r.experienceYears < minExp) return false;
             if (skill && r.skillsMatrix[skill as keyof typeof r.skillsMatrix] !== 'YES') {
               return false;
             }
@@ -1831,7 +2382,32 @@ async function startServer() {
     async (req: AuthRequest, res) => {
       try {
         const id = String(req.params.id);
-        const [worker] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
+        const requestedComp =
+          req.currentUser!.role !== 'AGENT' && typeof req.query.companyId === 'string'
+            ? req.query.companyId
+            : null;
+        const knownCompanyId =
+          req.currentUser!.role === 'AGENT' ? req.currentUser!.companyId : requestedComp;
+
+        const [workerRows, companyBundle] = await Promise.all([
+          db.select().from(workers).where(eq(workers.id, id)).limit(1),
+          knownCompanyId
+            ? getCompanyWithTemplate(knownCompanyId)
+            : db
+                .select({
+                  company: companies,
+                  template: companyCvTemplates,
+                })
+                .from(companies)
+                .leftJoin(companyCvTemplates, eq(companies.id, companyCvTemplates.companyId))
+                .limit(1)
+                .then((rows) => ({
+                  company: rows[0]?.company ?? null,
+                  template: rows[0]?.template ?? null,
+                })),
+        ]);
+
+        const worker = workerRows[0];
         if (!worker) {
           res.status(404).json({ error: 'Candidate not found' });
           return;
@@ -1841,37 +2417,7 @@ async function startServer() {
           return;
         }
 
-        // Determine company & template for CV rendering
-        let targetCompanyId = req.currentUser!.companyId;
-        if (req.currentUser!.role !== 'AGENT') {
-          const requestedComp =
-            typeof req.query.companyId === 'string' ? req.query.companyId : null;
-          if (requestedComp) {
-            targetCompanyId = requestedComp;
-          } else {
-            const [firstComp] = await db.select({ id: companies.id }).from(companies).limit(1);
-            targetCompanyId = firstComp?.id ?? null;
-          }
-        }
-
-        let company = null;
-        let template = null;
-        if (targetCompanyId) {
-          const [comp] = await db
-            .select()
-            .from(companies)
-            .where(eq(companies.id, targetCompanyId))
-            .limit(1);
-          company = comp ?? null;
-          if (comp) {
-            const [tpl] = await db
-              .select()
-              .from(companyCvTemplates)
-              .where(eq(companyCvTemplates.companyId, comp.id))
-              .limit(1);
-            template = tpl ?? null;
-          }
-        }
+        const { company, template } = companyBundle;
 
         // Strip internal-only phone/address from AGENT responses
         const safeWorker = {
@@ -1955,7 +2501,7 @@ async function startServer() {
           .where(eq(cvDownloadLogs.id, logId))
           .limit(1);
 
-        await writeAudit(req.currentUser!.id, 'CV_DOWNLOADED', 'Worker', parsed.data.workerId, {
+        queueAudit(req.currentUser!.id, 'CV_DOWNLOADED', 'Worker', parsed.data.workerId, {
           language: parsed.data.language,
           format: parsed.data.format,
           companyId,
@@ -1981,32 +2527,34 @@ async function startServer() {
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
-        const customers = await db
-          .select()
-          .from(agentCustomers)
-          .where(eq(agentCustomers.agentId, agentId))
-          .orderBy(desc(agentCustomers.updatedAt));
+        const [customers, logs] = await Promise.all([
+          db
+            .select()
+            .from(agentCustomers)
+            .where(eq(agentCustomers.agentId, agentId))
+            .orderBy(desc(agentCustomers.updatedAt)),
 
-        const logs = await db
-          .select({
-            id: cvShareLogs.id,
-            agentId: cvShareLogs.agentId,
-            customerId: cvShareLogs.customerId,
-            workerId: cvShareLogs.workerId,
-            language: cvShareLogs.language,
-            format: cvShareLogs.format,
-            status: cvShareLogs.status,
-            errorMsg: cvShareLogs.errorMsg,
-            sentAt: cvShareLogs.sentAt,
-            workerCode: workers.workerCode,
-            workerNameEn: workers.fullNameEn,
-            workerNameAr: workers.fullNameAr,
-            occupationCode: workers.occupationCode,
-          })
-          .from(cvShareLogs)
-          .innerJoin(workers, eq(cvShareLogs.workerId, workers.id))
-          .where(eq(cvShareLogs.agentId, agentId))
-          .orderBy(desc(cvShareLogs.sentAt));
+          db
+            .select({
+              id: cvShareLogs.id,
+              agentId: cvShareLogs.agentId,
+              customerId: cvShareLogs.customerId,
+              workerId: cvShareLogs.workerId,
+              language: cvShareLogs.language,
+              format: cvShareLogs.format,
+              status: cvShareLogs.status,
+              errorMsg: cvShareLogs.errorMsg,
+              sentAt: cvShareLogs.sentAt,
+              workerCode: workers.workerCode,
+              workerNameEn: workers.fullNameEn,
+              workerNameAr: workers.fullNameAr,
+              occupationCode: workers.occupationCode,
+            })
+            .from(cvShareLogs)
+            .innerJoin(workers, eq(cvShareLogs.workerId, workers.id))
+            .where(eq(cvShareLogs.agentId, agentId))
+            .orderBy(desc(cvShareLogs.sentAt)),
+        ]);
 
         const logsByCustomer = new Map<string, typeof logs>();
         for (const row of logs) {
@@ -2117,7 +2665,7 @@ async function startServer() {
           .where(eq(agentCustomers.id, id))
           .limit(1);
 
-        await writeAudit(agentId, 'AGENT_CUSTOMER_CREATED', 'AgentCustomer', id, {
+        queueAudit(agentId, 'AGENT_CUSTOMER_CREATED', 'AgentCustomer', id, {
           phoneNumber: normalizedPhone,
           whatsappStatus,
         });
@@ -2194,7 +2742,7 @@ async function startServer() {
           .where(eq(agentCustomers.id, id))
           .limit(1);
 
-        await writeAudit(agentId, 'AGENT_CUSTOMER_VERIFIED', 'AgentCustomer', id, {
+        queueAudit(agentId, 'AGENT_CUSTOMER_VERIFIED', 'AgentCustomer', id, {
           whatsappStatus: nextStatus,
         });
 
@@ -2230,7 +2778,7 @@ async function startServer() {
           .delete(agentCustomers)
           .where(and(eq(agentCustomers.id, id), eq(agentCustomers.agentId, agentId)));
 
-        await writeAudit(agentId, 'AGENT_CUSTOMER_DELETED', 'AgentCustomer', id);
+        queueAudit(agentId, 'AGENT_CUSTOMER_DELETED', 'AgentCustomer', id);
         res.json({ ok: true });
       } catch (err) {
         console.error('Delete WhatsApp customer error:', err);
@@ -2266,32 +2814,43 @@ async function startServer() {
         const data = parsed.data;
         const uniqueCustomerIds = Array.from(new Set(data.customerIds));
 
-        const [worker] = await db
-          .select({
-            id: workers.id,
-            workerCode: workers.workerCode,
-            fullNameEn: workers.fullNameEn,
-            fullNameAr: workers.fullNameAr,
-            status: workers.status,
-          })
-          .from(workers)
-          .where(eq(workers.id, data.workerId))
-          .limit(1);
+        const [workerRows, recipients, compRows] = await Promise.all([
+          db
+            .select({
+              id: workers.id,
+              workerCode: workers.workerCode,
+              fullNameEn: workers.fullNameEn,
+              fullNameAr: workers.fullNameAr,
+              status: workers.status,
+            })
+            .from(workers)
+            .where(eq(workers.id, data.workerId))
+            .limit(1),
 
+          db
+            .select()
+            .from(agentCustomers)
+            .where(
+              and(
+                eq(agentCustomers.agentId, agentId),
+                inArray(agentCustomers.id, uniqueCustomerIds)
+              )
+            ),
+
+          req.currentUser!.companyId
+            ? db
+                .select({ nameEn: companies.nameEn })
+                .from(companies)
+                .where(eq(companies.id, req.currentUser!.companyId))
+                .limit(1)
+            : Promise.resolve([]),
+        ]);
+
+        const worker = workerRows[0];
         if (!worker || worker.status !== 'PUBLISHED') {
           res.status(404).json({ error: 'Published candidate not found' });
           return;
         }
-
-        const recipients = await db
-          .select()
-          .from(agentCustomers)
-          .where(
-            and(
-              eq(agentCustomers.agentId, agentId),
-              inArray(agentCustomers.id, uniqueCustomerIds)
-            )
-          );
 
         if (recipients.length !== uniqueCustomerIds.length) {
           res.status(403).json({
@@ -2310,15 +2869,7 @@ async function startServer() {
           return;
         }
 
-        let companyName = 'Partner Agency';
-        if (req.currentUser!.companyId) {
-          const [comp] = await db
-            .select({ nameEn: companies.nameEn })
-            .from(companies)
-            .where(eq(companies.id, req.currentUser!.companyId))
-            .limit(1);
-          if (comp?.nameEn) companyName = comp.nameEn;
-        }
+        const companyName = compRows[0]?.nameEn || 'Partner Agency';
 
         const signedCaption = buildWhatsAppCvCaption({
           customCaption: data.caption,
@@ -2338,45 +2889,66 @@ async function startServer() {
           errorMsg: string | null;
           logId: string;
         }> = [];
+        const logsToInsert: Array<{
+          id: string;
+          agentId: string;
+          customerId: string;
+          workerId: string;
+          language: 'EN' | 'AR';
+          format: 'PDF' | 'PNG';
+          status: 'SENT' | 'FAILED';
+          errorMsg: string | null;
+        }> = [];
 
-        for (const recipient of recipients) {
-          const dispatch = await sendCvMediaViaCentralWhatsApp({
-            recipientJidOrPhone: recipient.whatsappJid || recipient.phoneNumber,
-            format: data.format,
-            fileBase64: data.fileBase64,
-            fileName: data.fileName,
-            caption: signedCaption,
-          });
+        const CONCURRENCY = 4;
+        for (let i = 0; i < recipients.length; i += CONCURRENCY) {
+          const batch = recipients.slice(i, i + CONCURRENCY);
+          const batchResults = await Promise.all(
+            batch.map(async (recipient) => {
+              const dispatch = await sendCvMediaViaCentralWhatsApp({
+                recipientJidOrPhone: recipient.whatsappJid || recipient.phoneNumber,
+                format: data.format,
+                fileBase64: data.fileBase64,
+                fileName: data.fileName,
+                caption: signedCaption,
+              });
+              const status: 'SENT' | 'FAILED' = dispatch.ok ? 'SENT' : 'FAILED';
+              const errorMsg = dispatch.ok ? null : dispatch.errorMsg || 'Dispatch failed';
+              const logId = `shlog_${crypto.randomUUID().slice(0, 12)}`;
+              return { recipient, status, errorMsg, logId };
+            })
+          );
 
-          const status: 'SENT' | 'FAILED' = dispatch.ok ? 'SENT' : 'FAILED';
-          const errorMsg = dispatch.ok ? null : dispatch.errorMsg || 'Dispatch failed';
-          const logId = `shlog_${crypto.randomUUID().slice(0, 12)}`;
+          for (const item of batchResults) {
+            logsToInsert.push({
+              id: item.logId,
+              agentId,
+              customerId: item.recipient.id,
+              workerId: worker.id,
+              language: data.language,
+              format: data.format,
+              status: item.status,
+              errorMsg: item.errorMsg,
+            });
+            results.push({
+              customerId: item.recipient.id,
+              customerName: item.recipient.fullName,
+              phoneNumber: item.recipient.phoneNumber,
+              status: item.status,
+              errorMsg: item.errorMsg,
+              logId: item.logId,
+            });
+          }
+        }
 
-          await db.insert(cvShareLogs).values({
-            id: logId,
-            agentId,
-            customerId: recipient.id,
-            workerId: worker.id,
-            language: data.language,
-            format: data.format,
-            status,
-            errorMsg,
-          });
-
-          results.push({
-            customerId: recipient.id,
-            customerName: recipient.fullName,
-            phoneNumber: recipient.phoneNumber,
-            status,
-            errorMsg,
-            logId,
-          });
+        if (logsToInsert.length > 0) {
+          await db.insert(cvShareLogs).values(logsToInsert);
         }
 
         const sentCount = results.filter((r) => r.status === 'SENT').length;
         const failedCount = results.length - sentCount;
 
-        await writeAudit(agentId, 'CV_SENT_WHATSAPP', 'Worker', worker.id, {
+        queueAudit(agentId, 'CV_SENT_WHATSAPP', 'Worker', worker.id, {
           workerCode: worker.workerCode,
           language: data.language,
           format: data.format,
@@ -2405,9 +2977,18 @@ async function startServer() {
     res.status(404).json({ error: 'API endpoint not found' });
   });
 
+  return app;
+}
+
+export const app = createApp();
+
+async function startStandaloneServer() {
   // ── VITE / STATIC FRONTEND SERVING ─────────────────────────────────────────
   const isCompiledBundle = import.meta.url.endsWith('.mjs') || import.meta.url.endsWith('.js');
-  const serveStatic = process.env.NODE_ENV === 'production' || process.env.SERVE_STATIC === 'true' || isCompiledBundle;
+  const serveStatic =
+    process.env.NODE_ENV === 'production' ||
+    process.env.SERVE_STATIC === 'true' ||
+    isCompiledBundle;
 
   if (!serveStatic) {
     const { createServer: createViteServer } = await import('vite');
@@ -2418,18 +2999,48 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    const assetsDir = path.join(distDir, 'assets');
+    app.use(
+      '/assets',
+      express.static(assetsDir, {
+        maxAge: '1y',
+        immutable: true,
+        index: false,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Maktab Placement server listening on http://localhost:${PORT}`);
+    // Pre-warm DB connection pool & schema readiness check in background so first API request is instant
+    if (isMysqlConfigured(process.env)) {
+      void ensureDatabaseSeeded().catch((err) => {
+        console.error('Background database warm-up failed:', err);
+      });
+    }
   });
 }
 
-startServer().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+// Run persistent HTTP listener everywhere except Vercel Serverless Functions
+if (!process.env.VERCEL) {
+  startStandaloneServer().catch((err) => {
+    console.error('Fatal server startup error:', err);
+    process.exit(1);
+  });
+}
+
+export default app;

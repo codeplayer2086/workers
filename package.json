@@ -15,9 +15,11 @@
   "dependencies": {
     "@google/genai": "^3.4.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@types/compression": "^1.8.1",
     "@types/cookie-parser": "^1.4.10",
     "@types/multer": "^2.3.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
     "dotenv": "^17.2.3",
     "drizzle-kit": "^0.31.11",

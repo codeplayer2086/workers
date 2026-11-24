@@ -12,6 +12,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
+import { PrivateImage } from '../../components/common/PrivateImage';
 import { apiFetch } from '../../lib/api';
 import { OCCUPATIONS } from '../../lib/cv-dictionary';
 import type { WorkerSummary } from '../../types/portal';
@@ -200,9 +201,11 @@ export function WorkersDirectoryPage() {
                   <div className="flex items-start gap-4">
                     <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
                       {w.facePhotoPath ? (
-                        <img
+                        <PrivateImage
                           src={w.facePhotoPath}
                           alt={w.fullNameEn}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover object-top"
                         />
@@ -301,9 +304,11 @@ export function WorkersDirectoryPage() {
                         <div className="flex items-center gap-3">
                           <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
                             {w.facePhotoPath && (
-                              <img
+                              <PrivateImage
                                 src={w.facePhotoPath}
                                 alt={w.fullNameEn}
+                                loading="lazy"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 className="h-full w-full object-cover object-top"
                               />

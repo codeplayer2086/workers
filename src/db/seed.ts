@@ -1,5 +1,5 @@
 import { count } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, pool } from './index.ts';
 import {
   agentCustomers,
   auditLogs,
@@ -28,8 +28,31 @@ export async function ensureDatabaseSeeded(): Promise<void> {
   return seedPromise;
 }
 
+async function isDatabaseReadyAndSeeded(): Promise<boolean> {
+  try {
+    const [rows] = await pool.query(`
+      SELECT
+        (SELECT 1 FROM companies LIMIT 1) AS has_companies,
+        (SELECT encrypted_password FROM users LIMIT 1) AS enc_col_check,
+        (SELECT 1 FROM agent_customers LIMIT 1) AS has_customers,
+        (SELECT 1 FROM cv_share_logs LIMIT 1) AS has_share_logs
+    `);
+    const row = Array.isArray(rows) ? (rows[0] as Record<string, unknown> | undefined) : undefined;
+    return Boolean(row && Number(row.has_companies ?? 0) > 0);
+  } catch {
+    return false;
+  }
+}
+
 async function runSeed(): Promise<void> {
-  await ensureSeedAssetsInPrivateStorage();
+  const [, alreadyReady] = await Promise.all([
+    ensureSeedAssetsInPrivateStorage(),
+    isDatabaseReadyAndSeeded(),
+  ]);
+  if (alreadyReady) {
+    return;
+  }
+
   await ensureMySqlTablesExist();
 
   const existingCompanies = await db.select({ value: count() }).from(companies);

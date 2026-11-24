@@ -1,7 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase';
-import { apiFetch, setAuthToken } from '../lib/api';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { apiFetch, clearApiCache, setAuthToken } from '../lib/api';
 import type { Company, CompanyCvTemplate, PortalUser } from '../types/portal';
 
 interface AuthSessionResponse {
@@ -29,10 +27,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [company, setCompany] = useState<Company | null>(null);
   const [template, setTemplate] = useState<CompanyCvTemplate | null>(null);
   const [loading, setLoading] = useState(true);
+  const usedFirebaseAuthRef = useRef(false);
 
   const refreshSession = async () => {
     try {
-      const data = await apiFetch<AuthSessionResponse>('/api/auth/me');
+      const data = await apiFetch<AuthSessionResponse>('/api/auth/me', { cache: 'no-store' });
       setUser(data.user);
       setCompany(data.company);
       setTemplate(data.template);
@@ -50,6 +49,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loginWithCredentials = async (email: string, password: string): Promise<PortalUser> => {
+    clearApiCache();
     const data = await apiFetch<AuthSessionResponse>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
@@ -64,6 +64,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const loginWithGoogle = async (): Promise<PortalUser> => {
+    clearApiCache();
+    const [{ signInWithPopup }, { auth, googleAuthProvider }] = await Promise.all([
+      import('firebase/auth'),
+      import('../lib/firebase'),
+    ]);
+    usedFirebaseAuthRef.current = true;
     const cred = await signInWithPopup(auth, googleAuthProvider);
     const idToken = await cred.user.getIdToken();
     setAuthToken(idToken);
@@ -86,12 +92,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore network error on logout
     }
-    try {
-      await signOut(auth);
-    } catch {
-      // ignore if not signed in with Firebase
+    if (usedFirebaseAuthRef.current) {
+      try {
+        const [{ signOut }, { auth }] = await Promise.all([
+          import('firebase/auth'),
+          import('../lib/firebase'),
+        ]);
+        await signOut(auth);
+      } catch {
+        // ignore if not signed in with Firebase
+      }
+      usedFirebaseAuthRef.current = false;
     }
     setAuthToken(null);
+    clearApiCache();
     setUser(null);
     setCompany(null);
     setTemplate(null);

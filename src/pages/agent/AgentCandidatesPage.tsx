@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { MessageCircle, Search, SlidersHorizontal } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
+import { PrivateImage } from '../../components/common/PrivateImage';
 import { SendCvWhatsAppModal } from '../../components/cv/SendCvWhatsAppModal';
 import { apiFetch } from '../../lib/api';
 import { OCCUPATIONS, SKILL_LABELS } from '../../lib/cv-dictionary';
@@ -265,9 +266,11 @@ export function AgentCandidatesPage() {
                   <div className="flex items-start gap-4">
                     <div className="h-28 w-22 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
                       {c.facePhotoPath ? (
-                        <img
+                        <PrivateImage
                           src={c.facePhotoPath}
                           alt={c.fullNameEn}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover"
                         />
@@ -333,11 +336,13 @@ export function AgentCandidatesPage() {
         )}
       </div>
 
-      <SendCvWhatsAppModal
-        isOpen={whatsAppWorker !== null}
-        onClose={() => setWhatsAppWorker(null)}
-        worker={whatsAppWorker}
-      />
+      {whatsAppWorker !== null && (
+        <SendCvWhatsAppModal
+          isOpen={true}
+          onClose={() => setWhatsAppWorker(null)}
+          worker={whatsAppWorker}
+        />
+      )}
     </DashboardShell>
   );
 }

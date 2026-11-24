@@ -10,12 +10,21 @@ declare global {
 export const createPool = (): mysql.Pool => {
   if (!global._mysqlPool) {
     const cfg = resolveMysqlConfig(process.env);
+    const parsedLimit = Number.parseInt(process.env.MYSQL_POOL_LIMIT || '', 10);
+    const connectionLimit =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? parsedLimit
+        : process.env.VERCEL
+          ? 3
+          : 8;
     if (cfg.uri) {
       global._mysqlPool = mysql.createPool({
         uri: cfg.uri,
         waitForConnections: true,
-        connectionLimit: 10,
-        connectTimeout: 15000,
+        connectionLimit,
+        connectTimeout: 20000,
+        enableKeepAlive: true,
+        keepAliveInitialDelay: 10000,
         charset: 'utf8mb4',
         ...(cfg.ssl ? { ssl: cfg.ssl } : {}),
       });
@@ -27,8 +36,10 @@ export const createPool = (): mysql.Pool => {
         password: cfg.password,
         database: cfg.database,
         waitForConnections: true,
-        connectionLimit: 10,
-        connectTimeout: 15000,
+        connectionLimit,
+        connectTimeout: 20000,
+        enableKeepAlive: true,
+        keepAliveInitialDelay: 10000,
         charset: 'utf8mb4',
         ...(cfg.ssl ? { ssl: cfg.ssl } : {}),
       });
