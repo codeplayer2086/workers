@@ -1,237 +1,201 @@
-import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Building2,
-  ClipboardList,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  MessageCircle,
-  UserCheck,
-  UserCircle,
-  UserPlus,
-  Users,
-  X,
+  Building2, ClipboardList, Globe2, House, LogOut, Menu, MessageCircle, Plane,
+  Search, ShieldCheck, UserCheck, UserCircle, UserPlus, Users, X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
-interface NavItem {
-  label: string;
-  to: string;
-  icon: React.ComponentType<{ className?: string }>;
-}
-
-interface SidebarContentProps {
-  homePath: string;
-  navItems: NavItem[];
-  pathname: string;
-  fullName: string;
-  roleLabel: string;
-  onCloseMobile: () => void;
-  onLogout: () => void;
-}
-
-const SidebarContent = React.memo(function SidebarContent({
-  homePath,
-  navItems,
-  pathname,
-  fullName,
-  roleLabel,
-  onCloseMobile,
-  onLogout,
-}: SidebarContentProps) {
-  return (
-    <div className="flex h-full flex-col justify-between bg-slate-900 text-slate-100">
-      <div>
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-5">
-          <Link
-            to={homePath}
-            className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
-          >
-            Maktab Placement
-          </Link>
-          <button
-            type="button"
-            onClick={onCloseMobile}
-            aria-label="Close navigation menu"
-            className="rounded p-1 text-slate-400 hover:text-white lg:hidden"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <nav aria-label="Primary Sidebar" className="space-y-1 px-3 py-5">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive =
-              pathname === item.to ||
-              (item.to !== '/admin' &&
-                item.to !== '/employee' &&
-                item.to !== '/agent' &&
-                pathname.startsWith(item.to));
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                onClick={onCloseMobile}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
-                  isActive
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-      </div>
-
-      <div className="border-t border-slate-800 p-4">
-        <Link
-          to="/profile"
-          onClick={onCloseMobile}
-          className="mb-3 block rounded-lg p-1.5 transition-colors hover:bg-slate-800"
-        >
-          <p className="truncate text-sm font-medium text-white">{fullName}</p>
-          <p className="truncate text-xs text-slate-400">{roleLabel}</p>
-        </Link>
-        <button
-          type="button"
-          onClick={onLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 hover:text-white whitespace-nowrap"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          <span>Sign Out</span>
-        </button>
-      </div>
-    </div>
-  );
-});
+const workerDirectory = '/employee/workers';
+const agentDirectory = '/agent/candidates';
+const profile = { label: 'My Account', to: '/profile', icon: UserCircle };
+const navigation = {
+  ADMIN: [
+    { label: 'Dashboard', to: '/admin', icon: House },
+    { label: 'Workers', to: workerDirectory, icon: Users, nested: true },
+    { label: 'Employees', to: '/admin/employees', icon: UserCheck },
+    { label: 'Companies & CV', to: '/admin/companies', icon: Building2 },
+    { label: 'International Agents', to: '/admin/agents', icon: Globe2 },
+    { label: 'Activity Logs', to: '/admin/logs', icon: ClipboardList },
+    profile,
+  ],
+  EMPLOYEE: [
+    { label: 'Dashboard', to: '/employee', icon: House },
+    { label: 'Register Worker', to: '/employee/workers/new', icon: UserPlus },
+    { label: 'All Workers', to: workerDirectory, icon: Users, nested: true },
+    profile,
+  ],
+  AGENT: [
+    { label: 'Dashboard', to: '/agent', icon: House },
+    { label: 'Browse Workers', to: agentDirectory, icon: Users, nested: true },
+    { label: 'My Customers', to: '/agent/customers', icon: MessageCircle },
+    profile,
+  ],
+};
 
 export function DashboardShell({
-  title,
-  breadcrumb,
-  primaryAction,
-  children,
+  title, breadcrumb, description, primaryAction, children,
 }: {
   title: string;
   breadcrumb: string;
-  primaryAction?: React.ReactNode;
-  children: React.ReactNode;
+  description?: string;
+  primaryAction?: ReactNode;
+  children: ReactNode;
 }) {
   const { user, company, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const urlQuery = new URLSearchParams(location.search).get('search') ?? '';
+  const [search, setSearch] = useState(urlQuery);
+
+  useEffect(() => {
+    setSearch(urlQuery);
+    setMenuOpen(false);
+  }, [location.key, urlQuery]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const update = () => {
+      setDesktop(media.matches);
+      if (media.matches) setMenuOpen(false);
+    };
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      if (restoreFocus.current) {
+        restoreFocus.current = false;
+        toggleRef.current?.focus();
+      }
+      return;
+    }
+    closeRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        restoreFocus.current = true;
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen]);
 
   if (!user) return null;
 
-  const navItems: NavItem[] =
-    user.role === 'ADMIN'
-      ? [
-          { label: 'Overview', to: '/admin', icon: LayoutDashboard },
-          { label: 'Companies & CV', to: '/admin/companies', icon: Building2 },
-          { label: 'Agent Accounts', to: '/admin/agents', icon: UserCheck },
-          { label: 'Staff Accounts', to: '/admin/employees', icon: Users },
-          { label: 'Worker Directory', to: '/employee/workers', icon: ClipboardList },
-          { label: 'Activity Logs', to: '/admin/logs', icon: ClipboardList },
-          { label: 'My Profile', to: '/profile', icon: UserCircle },
-        ]
-      : user.role === 'EMPLOYEE'
-        ? [
-            { label: 'Overview', to: '/employee', icon: LayoutDashboard },
-            { label: 'Worker Directory', to: '/employee/workers', icon: Users },
-            { label: 'Register Worker', to: '/employee/workers/new', icon: UserPlus },
-            { label: 'My Profile', to: '/profile', icon: UserCircle },
-          ]
-        : [
-            { label: 'Overview', to: '/agent', icon: LayoutDashboard },
-            { label: 'Candidate Catalog', to: '/agent/candidates', icon: Users },
-            { label: 'My Customers', to: '/agent/customers', icon: MessageCircle },
-            { label: 'My Profile', to: '/profile', icon: UserCircle },
-          ];
+  const items = navigation[user.role];
+  const homePath = items[0].to;
+  const isHome = location.pathname === homePath;
+  const directory = user.role === 'AGENT' ? agentDirectory : workerDirectory;
+  const roleLabel = { ADMIN: 'Administrator', EMPLOYEE: 'Employee', AGENT: 'International Agent' }[user.role];
+  const accountName = user.role === 'AGENT' ? company?.nameEn || user.fullName : user.fullName;
+  const initials = accountName.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
 
-  const handleLogout = async () => {
-    await logout();
-    navigate('/login');
-  };
-
-  const roleLabel =
-    user.role === 'ADMIN'
-      ? 'Administrator'
-      : user.role === 'EMPLOYEE'
-        ? 'Dhaka Staff'
-        : company?.nameEn || 'International Agent';
-
-  const homePath =
-    user.role === 'ADMIN' ? '/admin' : user.role === 'EMPLOYEE' ? '/employee' : '/agent';
-  const closeMobile = () => setMobileMenuOpen(false);
+  const sidebar = (mobile: boolean) => (
+    <div className="portal-sidebar">
+      <div className="portal-brand">
+        <Link to={homePath} onClick={() => setMenuOpen(false)}>
+          <span className="portal-brand-mark"><Globe2 aria-hidden="true" /></span>
+          <span>Digital Worker Profile &amp; International Recruitment Management System</span>
+        </Link>
+        {mobile && <button ref={closeRef} type="button" aria-label="Close navigation" onClick={() => {
+          setMenuOpen(false);
+          toggleRef.current?.focus();
+        }}><X size={20} /></button>}
+      </div>
+      {user.role !== 'ADMIN' && (
+        <Link to="/profile" className="portal-sidebar-account" onClick={() => setMenuOpen(false)}>
+          <span className="portal-avatar" aria-hidden="true">{initials}</span>
+          <span className="min-w-0"><strong className="block truncate">{accountName}</strong><small>{roleLabel}</small></span>
+        </Link>
+      )}
+      <nav aria-label="Primary navigation" className="portal-nav">
+        {items.map(({ label, to, icon: Icon, ...item }) => {
+          const nested = 'nested' in item && location.pathname !== '/employee/workers/new';
+          return (
+            <NavLink key={to} to={to} end={!nested} onClick={() => setMenuOpen(false)}>
+              <Icon size={20} aria-hidden="true" />
+              <span>{label}</span>
+            </NavLink>
+          );
+        })}
+        <button type="button" onClick={async () => {
+          await logout();
+          navigate('/login');
+        }}>
+          <LogOut size={20} aria-hidden="true" /> <span>Sign Out</span>
+        </button>
+      </nav>
+      <div className="portal-sidebar-bottom">
+        <div className="portal-sidebar-banner">
+          <Plane aria-hidden="true" />
+          <strong>Connecting talent<br />across the world</strong>
+        </div>
+        <div className="portal-sidebar-footer"><ShieldCheck size={17} aria-hidden="true" /> Maktab Placement</div>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
-      {/* Desktop Fixed Sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-slate-200 lg:block">
-        <div className="sticky top-0 h-screen">
-          <SidebarContent
-            homePath={homePath}
-            navItems={navItems}
-            pathname={location.pathname}
-            fullName={user.fullName}
-            roleLabel={roleLabel}
-            onCloseMobile={closeMobile}
-            onLogout={handleLogout}
-          />
-        </div>
+    <div className="portal-shell">
+      <aside className={collapsed ? 'hidden' : 'hidden w-64 shrink-0 lg:block 2xl:w-[17rem]'}>
+        <div className="sticky top-0 h-dvh">{sidebar(false)}</div>
       </aside>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/50"
-            onClick={closeMobile}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 w-64 max-w-[80vw]">
-            <SidebarContent
-              homePath={homePath}
-              navItems={navItems}
-              pathname={location.pathname}
-              fullName={user.fullName}
-              roleLabel={roleLabel}
-              onCloseMobile={closeMobile}
-              onLogout={handleLogout}
-            />
-          </div>
+      {menuOpen && (
+        <div className="fixed inset-0 z-50 flex bg-[#081632]/65 lg:hidden" onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            restoreFocus.current = true;
+            setMenuOpen(false);
+          }
+        }}>
+          <aside role="dialog" aria-modal="true" aria-label="Navigation menu" className="h-dvh w-72 max-w-[88vw]">{sidebar(true)}</aside>
         </div>
       )}
 
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-3.5 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 lg:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-            <div className="min-w-0">
-              <p className="truncate text-xs text-slate-500">{breadcrumb}</p>
-              <h1 className="truncate font-display text-lg font-semibold text-slate-900">{title}</h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            {primaryAction}
-          </div>
+      <div className="flex min-w-0 flex-1 flex-col" inert={menuOpen || undefined}>
+        <header className="portal-topbar">
+          <button ref={toggleRef} type="button" className="portal-menu-button" aria-label="Toggle navigation"
+            aria-expanded={desktop ? !collapsed : menuOpen}
+            onClick={() => {
+              if (desktop) setCollapsed((value) => !value);
+              else setMenuOpen(true);
+            }}>
+            <Menu size={23} aria-hidden="true" />
+          </button>
+          <form className="portal-top-search" onSubmit={(event) => {
+            event.preventDefault();
+            const query = search.trim();
+            navigate(query ? directory + '?' + new URLSearchParams({ search: query }) : directory);
+          }}>
+            <button type="submit" aria-label="Search workers"><Search size={19} aria-hidden="true" /></button>
+            <input aria-label="Search workers by name or code" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search workers by name or code…" />
+          </form>
+          <Link to="/profile" className="portal-top-account" aria-label="My account">
+            <span className="portal-avatar" aria-hidden="true">{initials}</span>
+            <span className="hidden min-w-0 sm:block"><strong className="block max-w-44 truncate">{accountName}</strong><small>{roleLabel}</small></span>
+          </Link>
         </header>
 
-        <main className="mx-auto w-full max-w-[1280px] flex-1 p-5 lg:p-8">{children}</main>
+        <main className="portal-main">
+          <div className="portal-page-title">
+            {isHome && <span className="portal-title-icon"><House size={26} aria-hidden="true" /></span>}
+            <div className="min-w-0 flex-1">
+              {!isHome && <p className="portal-breadcrumb">{breadcrumb}</p>}
+              <h1>{title}</h1>
+              {description && <p className="portal-description">{description}</p>}
+            </div>
+            {primaryAction}
+          </div>
+          {children}
+        </main>
       </div>
     </div>
   );

@@ -240,7 +240,7 @@ export function buildEmployeeNotifications(params: {
         titleAr: 'تم نشر ملف العامل للوكالات',
         subtitle: labelName,
         timestamp: ts,
-        targetPath: log.entityId ? `/agent/candidates/${log.entityId}` : '/employee/workers?status=PUBLISHED',
+        targetPath: log.entityId ? `/employee/workers/${log.entityId}/edit` : '/employee/workers?status=PUBLISHED',
       });
     } else if (log.action === 'WORKER_CONTRACTED') {
       items.push({
@@ -317,7 +317,7 @@ export function buildEmployeeNotifications(params: {
         titleAr: 'مطلوب رفع مستندات الامتثال',
         subtitle: w.fullNameEn,
         timestamp: ts,
-        targetPath: `/employee/documents?workerId=${w.id}`,
+        targetPath: `/employee/workers/${w.id}/edit`,
       });
     }
   }

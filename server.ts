@@ -1431,9 +1431,12 @@ function createApp() {
         });
 
         const completion = computeFleetCompletionSummary(enrichedForCompletion);
+        const scopedWorkerIds = new Set(enrichedForCompletion.map(({ id }) => id));
         const notifications = buildEmployeeNotifications({
           workers: enrichedForCompletion,
-          recentAudits: recentAuditRows,
+          recentAudits: scope === 'mine'
+            ? recentAuditRows.filter(({ entityId }) => entityId && scopedWorkerIds.has(entityId))
+            : recentAuditRows,
         });
 
         const recentWorkers = enrichedForCompletion.slice(0, 8).map((w) => {
@@ -1457,7 +1460,7 @@ function createApp() {
 
         // Pick previous login timestamp if available, otherwise latest login
         const lastLoginAt =
-          (lastLoginRows[1]?.createdAt ?? lastLoginRows[0]?.createdAt ?? new Date()).toISOString();
+          (lastLoginRows[1]?.createdAt ?? lastLoginRows[0]?.createdAt)?.toISOString() ?? null;
 
         res.json({
           scope,
@@ -2191,7 +2194,8 @@ function createApp() {
   app.get('/api/agent/overview', requireAuth, requireRole('AGENT'), async (req: AuthRequest, res) => {
     try {
       const agentId = req.currentUser!.id;
-      const [publishedByOcc, recentDownloads, customerGroups, shareCountRows] = await Promise.all([
+      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const [publishedByOcc, recentDownloads, customerGroups, shareCountRows, downloadCountRows, recentlyAddedRows] = await Promise.all([
         db
           .select({
             occupationCode: workers.occupationCode,
@@ -2231,6 +2235,12 @@ function createApp() {
           .select({ value: count() })
           .from(cvShareLogs)
           .where(and(eq(cvShareLogs.agentId, agentId), eq(cvShareLogs.status, 'SENT'))),
+        db.select({ value: count() })
+          .from(cvDownloadLogs)
+          .where(eq(cvDownloadLogs.agentId, agentId)),
+        db.select({ value: count() })
+          .from(workers)
+          .where(and(eq(workers.status, 'PUBLISHED'), gte(workers.createdAt, sevenDaysAgo))),
       ]);
 
       let publishedCount = 0;
@@ -2253,6 +2263,8 @@ function createApp() {
 
       res.json({
         publishedCount,
+        totalDownloads: Number(downloadCountRows[0]?.value ?? 0),
+        recentlyAddedCount: Number(recentlyAddedRows[0]?.value ?? 0),
         byOccupation,
         recentDownloads,
         customerCount,
@@ -2274,6 +2286,8 @@ function createApp() {
         const searchRaw = String(req.query.search || '').trim();
         const search = searchRaw.toLowerCase();
         const occupation = String(req.query.occupation || '').trim();
+        const nationality = String(req.query.nationality || '').trim();
+        const education = String(req.query.education || '').trim();
         const religion = String(req.query.religion || '').trim();
         const maritalStatus = String(req.query.maritalStatus || '').trim();
         const gender = String(req.query.gender || '').trim();
@@ -2287,6 +2301,8 @@ function createApp() {
         // Strict isolation: PUBLISHED only + push filters to SQL
         const conditions = [eq(workers.status, 'PUBLISHED')];
         if (occupation) conditions.push(eq(workers.occupationCode, occupation));
+        if (nationality) conditions.push(like(workers.nationality, '%' + nationality + '%'));
+        if (education) conditions.push(eq(workers.educationCode, education));
         if (religion) conditions.push(eq(workers.religion, religion));
         if (maritalStatus) conditions.push(eq(workers.maritalStatus, maritalStatus));
         if (gender) conditions.push(eq(workers.gender, gender));

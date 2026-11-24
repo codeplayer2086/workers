@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Download,
@@ -47,6 +47,7 @@ function formatDisplayDate(val: string | null | undefined, lang: CvLang): string
 
 export function AgentCandidateDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const [candidate, setCandidate] = useState<WorkerDetail | null>(null);
   const [company, setCompany] = useState<Company | null>(null);
@@ -54,7 +55,7 @@ export function AgentCandidateDetailPage() {
   const [allCompanies, setAllCompanies] = useState<Company[]>([]);
   const [previewCompanyId, setPreviewCompanyId] = useState<string>('');
   const [language, setLanguage] = useState<CvLang>('EN');
-  const [viewMode, setViewMode] = useState<'PROFILE' | 'CV'>('PROFILE');
+  const [viewMode, setViewMode] = useState<'PROFILE' | 'CV'>(() => searchParams.get('view') === 'cv' ? 'CV' : 'PROFILE');
   const [enlargedPhoto, setEnlargedPhoto] = useState<{ src: string; label: string } | null>(null);
   const [exporting, setExporting] = useState<'PNG' | 'PDF' | null>(null);
   const [mountHiddenCv, setMountHiddenCv] = useState(false);

@@ -2,14 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowRight,
   Building2,
   ClipboardCheck,
+  CircleCheck,
+  Clock,
   UserCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
+import { DashboardMetric, QuickActions, WorkerStatusOverview } from '../../components/layout/DashboardPanels';
 import { apiFetch } from '../../lib/api';
 import { getOccupationLabel } from '../../lib/cv-dictionary';
 import type {
@@ -54,19 +56,20 @@ export function AdminOverviewPage() {
 
   return (
     <DashboardShell
-      title="Executive Overview"
+      title="Admin Dashboard"
+      description="Overview of your recruitment operations"
       breadcrumb="Admin / Overview"
       primaryAction={
         <div className="flex items-center gap-2">
           <Link
             to="/employee/workers/new"
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            className="portal-action"
           >
             Register Worker
           </Link>
           <Link
             to="/admin/agents"
-            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+            className="portal-action portal-action-primary"
           >
             Provision Agent
           </Link>
@@ -95,167 +98,18 @@ export function AdminOverviewPage() {
 
       {data && (
         <div className="space-y-6">
-          {/* Row 1: Primary KPI Strip */}
-          <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-medium text-slate-500">Published Candidates</p>
-              <p className="mt-2 font-mono-tabular text-3xl font-bold text-slate-900">
-                {data.statusCounts.PUBLISHED}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                {data.statusCounts.total} total / {data.statusCounts.DRAFT} drafts
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-medium text-slate-500">Contracted Placements</p>
-              <p className="mt-2 font-mono-tabular text-3xl font-bold text-emerald-700">
-                {data.statusCounts.CONTRACTED}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">Hidden from international catalog</p>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-medium text-slate-500">Partner Agencies & Staff</p>
-              <p className="mt-2 font-mono-tabular text-3xl font-bold text-slate-900">
-                {data.companyCount} / {data.agentCount}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                {data.companyCount} companies · {data.agentCount} agents · {data.employeeCount} staff
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-medium text-slate-500">CV Exports Recorded</p>
-              <p className="mt-2 font-mono-tabular text-3xl font-bold text-sky-700">
-                {data.totalDownloads}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">EN & AR in PDF / PNG formats</p>
-            </div>
+          <section aria-label="Recruitment summary" className="portal-metrics portal-metrics-six">
+            <DashboardMetric label="Total Workers" value={totalWorkers} icon={Users} tone="blue" to="/employee/workers" />
+            <DashboardMetric label="Published" value={data.statusCounts.PUBLISHED} icon={CircleCheck} tone="green" to="/employee/workers?status=PUBLISHED" />
+            <DashboardMetric label="Unpublished" value={data.statusCounts.UNPUBLISHED} icon={Clock} tone="amber" to="/employee/workers?status=UNPUBLISHED" />
+            <DashboardMetric label="Employees" value={data.employeeCount} icon={UserCheck} tone="violet" to="/admin/employees" />
+            <DashboardMetric label="Companies" value={data.companyCount} icon={Building2} tone="cyan" to="/admin/companies" />
+            <DashboardMetric label="Agents" value={data.agentCount} icon={Users} tone="indigo" to="/admin/agents" />
           </section>
 
-          {/* Row 2: Worker Pipeline + Occupation Supply */}
-          <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Pipeline Breakdown */}
-            <div className="rounded-xl border border-slate-200 bg-white p-6">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-slate-900">
-                    Recruitment Pipeline
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Live candidate distribution across lifecycle stages.
-                  </p>
-                </div>
-                <Link
-                  to="/employee/workers"
-                  className="text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
-                >
-                  Open Directory
-                </Link>
-              </div>
-
-              <div className="mt-5 space-y-4">
-                {(
-                  [
-                    {
-                      key: 'PUBLISHED',
-                      label: 'Published to Saudi Agents',
-                      count: data.statusCounts.PUBLISHED,
-                      barClass: 'bg-sky-600',
-                    },
-                    {
-                      key: 'DRAFT',
-                      label: 'Drafts Pending Completion',
-                      count: data.statusCounts.DRAFT,
-                      barClass: 'bg-amber-500',
-                    },
-                    {
-                      key: 'CONTRACTED',
-                      label: 'Contracted & Placed',
-                      count: data.statusCounts.CONTRACTED,
-                      barClass: 'bg-emerald-600',
-                    },
-                    {
-                      key: 'UNPUBLISHED',
-                      label: 'Unpublished / On Hold',
-                      count: data.statusCounts.UNPUBLISHED,
-                      barClass: 'bg-slate-400',
-                    },
-                  ] as const
-                ).map((stage) => {
-                  const pct =
-                    totalWorkers > 0 ? Math.round((stage.count / totalWorkers) * 100) : 0;
-                  return (
-                    <Link
-                      key={stage.key}
-                      to={`/employee/workers?status=${stage.key}`}
-                      className="block rounded-lg p-2 -mx-2 transition-colors hover:bg-slate-50"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-slate-800">{stage.label}</span>
-                        <span className="font-mono-tabular font-semibold text-slate-900">
-                          {stage.count} ({pct}%)
-                        </span>
-                      </div>
-                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className={`h-full rounded-full ${stage.barClass}`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-
-              {/* Quick Management Links */}
-              <div className="mt-6 grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4">
-                <Link
-                  to="/admin/companies"
-                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  <span className="flex items-center gap-2">
-                    <Building2 className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Companies & CV</span>
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-                </Link>
-                <Link
-                  to="/admin/agents"
-                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  <span className="flex items-center gap-2">
-                    <UserCheck className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Agent Accounts</span>
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-                </Link>
-                <Link
-                  to="/admin/employees"
-                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  <span className="flex items-center gap-2">
-                    <Users className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Dhaka Staff</span>
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-                </Link>
-                <Link
-                  to="/employee/workers/new"
-                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  <span className="flex items-center gap-2">
-                    <UserPlus className="h-3.5 w-3.5 text-slate-500" />
-                    <span>New Worker</span>
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-                </Link>
-              </div>
-            </div>
-
+          <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,.72fr)]">
             {/* Candidate Supply by Occupation */}
-            <div className="rounded-xl border border-slate-200 bg-white p-6">
+            <div className="portal-panel p-6">
               <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                 <div>
                   <h2 className="font-display text-base font-semibold text-slate-900">
@@ -278,7 +132,7 @@ export function AdminOverviewPage() {
                 <div className="mt-4 divide-y divide-slate-100">
                   {data.occupationBreakdown.map((occ) => {
                     const widthPct =
-                      totalWorkers > 0 ? Math.max(8, Math.round((occ.total / totalWorkers) * 100)) : 0;
+                      totalWorkers > 0 ? Math.round((occ.total / totalWorkers) * 100) : 0;
                     return (
                       <div key={occ.occupationCode} className="py-3 first:pt-1 last:pb-0">
                         <div className="flex items-center justify-between text-xs">
@@ -292,7 +146,7 @@ export function AdminOverviewPage() {
                         </div>
                         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                           <div
-                            className="h-full rounded-full bg-slate-800"
+                            className="h-full rounded-full bg-blue-600"
                             style={{ width: `${widthPct}%` }}
                           />
                         </div>
@@ -302,12 +156,119 @@ export function AdminOverviewPage() {
                 </div>
               )}
             </div>
+            <WorkerStatusOverview counts={data.statusCounts} />
+            <QuickActions actions={[
+              { to: '/employee/workers/new', label: 'Register New Worker', icon: UserPlus },
+              { to: '/employee/workers', label: 'Manage Workers', icon: Users },
+              { to: '/admin/employees', label: 'Manage Employees', icon: UserCheck },
+              { to: '/admin/companies', label: 'Manage Companies', icon: Building2 },
+              { to: '/admin/agents', label: 'Manage Agents', icon: UserCheck },
+            ]} />
+          </div>
+
+          {/* Recent exports and audit events */}
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div className="portal-panel lg:order-2 lg:col-span-2">
+              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    Recent Partner CV Exports
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {data.totalDownloads.toLocaleString()} CV downloads recorded across agent accounts.
+                  </p>
+                </div>
+                <Link
+                  to="/admin/logs"
+                  className="text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
+                >
+                  View All Logs
+                </Link>
+              </div>
+
+              {data.recentDownloads.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  No CV downloads recorded yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                        <th className="px-5 py-3">Worker</th>
+                        <th className="px-4 py-3">Saudi Company</th>
+                        <th className="px-4 py-3">Agent</th>
+                        <th className="px-4 py-3">Format</th>
+                        <th className="px-5 py-3 text-right">Downloaded</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {data.recentDownloads.map((row) => (
+                        <tr key={row.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3">
+                            <span className="font-mono-tabular font-semibold text-slate-900">
+                              {row.workerCode}
+                            </span>
+                            <span className="block text-slate-600">{row.workerNameEn}</span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-700">{row.companyNameEn}</td>
+                          <td className="px-4 py-3 text-slate-700">{row.agentName}</td>
+                          <td className="px-4 py-3 font-mono-tabular font-semibold text-slate-800">
+                            {row.language} / {row.format}
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono-tabular text-slate-500">
+                            {new Date(row.downloadedAt).toLocaleDateString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Audit Trail */}
+            <div className="portal-panel">
+              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    Recent Staff & Admin Activity
+                  </h2>
+                  <p className="text-xs text-slate-500">Latest audited operations.</p>
+                </div>
+              </div>
+
+              {data.recentAudits.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  No audit entries yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {data.recentAudits.map((log) => (
+                    <div key={log.id} className="px-5 py-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-900">
+                          {log.action.replaceAll('_', ' ')}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-slate-400">
+                          {new Date(log.createdAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {log.actorName || 'System'} · {log.entityType}
+                        {log.entityId ? ` (${log.entityId})` : ''}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
 
-          {/* Row 3: Compliance & Passport Watch + Partner Agency Engagement */}
+          {/* Compliance & Passport Watch + Partner Agency Engagement */}
           <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* Compliance & Readiness Alerts */}
-            <div className="rounded-xl border border-slate-200 bg-white">
+            <div className="portal-panel">
               <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
                 <div>
                   <h2 className="font-display text-base font-semibold text-slate-900">
@@ -361,7 +322,7 @@ export function AdminOverviewPage() {
             </div>
 
             {/* Partner Agency Performance */}
-            <div className="rounded-xl border border-slate-200 bg-white">
+            <div className="portal-panel">
               <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
                 <div>
                   <h2 className="font-display text-base font-semibold text-slate-900">
@@ -421,104 +382,6 @@ export function AdminOverviewPage() {
             </div>
           </section>
 
-          {/* Row 4: Recent Partner CV Exports & Recent Audit Events */}
-          <section className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-white lg:col-span-2">
-              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-slate-900">
-                    Recent Partner CV Exports
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Latest English and Arabic CVs exported by Saudi agents.
-                  </p>
-                </div>
-                <Link
-                  to="/admin/logs"
-                  className="text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
-                >
-                  View All Logs
-                </Link>
-              </div>
-
-              {data.recentDownloads.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  No CV downloads recorded yet.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                        <th className="px-5 py-3">Worker</th>
-                        <th className="px-4 py-3">Saudi Company</th>
-                        <th className="px-4 py-3">Agent</th>
-                        <th className="px-4 py-3">Format</th>
-                        <th className="px-5 py-3 text-right">Downloaded</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {data.recentDownloads.map((row) => (
-                        <tr key={row.id} className="hover:bg-slate-50/70">
-                          <td className="px-5 py-3">
-                            <span className="font-mono-tabular font-semibold text-slate-900">
-                              {row.workerCode}
-                            </span>
-                            <span className="block text-slate-600">{row.workerNameEn}</span>
-                          </td>
-                          <td className="px-4 py-3 text-slate-700">{row.companyNameEn}</td>
-                          <td className="px-4 py-3 text-slate-700">{row.agentName}</td>
-                          <td className="px-4 py-3 font-mono-tabular font-semibold text-slate-800">
-                            {row.language} / {row.format}
-                          </td>
-                          <td className="px-5 py-3 text-right font-mono-tabular text-slate-500">
-                            {new Date(row.downloadedAt).toLocaleDateString()}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {/* Audit Trail */}
-            <div className="rounded-xl border border-slate-200 bg-white">
-              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-slate-900">
-                    Recent Staff & Admin Activity
-                  </h2>
-                  <p className="text-xs text-slate-500">Latest audited operations.</p>
-                </div>
-              </div>
-
-              {data.recentAudits.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  No audit entries yet.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {data.recentAudits.map((log) => (
-                    <div key={log.id} className="px-5 py-3">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-slate-900">
-                          {log.action.replaceAll('_', ' ')}
-                        </span>
-                        <span className="font-mono-tabular text-[11px] text-slate-400">
-                          {new Date(log.createdAt).toLocaleDateString()}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {log.actorName || 'System'} · {log.entityType}
-                        {log.entityId ? ` (${log.entityId})` : ''}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
         </div>
       )}
     </DashboardShell>

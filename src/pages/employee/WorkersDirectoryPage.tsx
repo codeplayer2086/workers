@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Briefcase,
   CheckCircle2,
@@ -54,22 +54,34 @@ function WorkerStatusBadge({ status }: { status: WorkerSummary['status'] }) {
 }
 
 export function WorkersDirectoryPage() {
+  const [params] = useSearchParams();
+  return <WorkersDirectory key={params.toString()} params={params} />;
+}
+
+function WorkersDirectory({ params: initialParams }: { params: URLSearchParams }) {
+  const scope = initialParams.get('scope') === 'mine' ? 'mine' : 'all';
+  const initialStatus = STATUS_TABS.find((tab) => tab === initialParams.get('status')) ?? 'ALL';
   const [workers, setWorkers] = useState<WorkerSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>(initialStatus);
   const [occupationFilter, setOccupationFilter] = useState<string>('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialParams.get('search') ?? '');
   const [viewMode, setViewMode] = useState<DirectoryViewMode>('GRID');
 
   const loadWorkers = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const params = new URLSearchParams();
+      if (scope === 'mine') params.set('scope', scope);
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
       if (occupationFilter) params.set('occupation', occupationFilter);
       if (search.trim()) params.set('search', search.trim());
       const rows = await apiFetch<WorkerSummary[]>(`/api/workers?${params.toString()}`);
       setWorkers(rows);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load workers');
     } finally {
       setLoading(false);
     }
@@ -86,7 +98,7 @@ export function WorkersDirectoryPage() {
 
   return (
     <DashboardShell
-      title="Shared Worker Directory"
+      title={scope === 'mine' ? 'My Workers' : 'Shared Worker Directory'}
       breadcrumb="Staff / Worker Directory"
       primaryAction={
         <Link
@@ -99,6 +111,7 @@ export function WorkersDirectoryPage() {
       }
     >
       <div className="space-y-5">
+        {loadError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{loadError}</p>}
         {/* Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
