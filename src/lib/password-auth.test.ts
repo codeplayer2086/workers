@@ -31,12 +31,12 @@ test('verifyPassword supports unicode and special characters cleanly', () => {
 
 test('verifyPassword safely rejects plaintext, malformed, empty, or null stored hashes', () => {
   assert.equal(verifyPassword('plaintext123', 'plaintext123'), false);
-  assert.equal(verifyPassword('Staff@1234', 'salt:not-valid-hex'), false);
-  assert.equal(verifyPassword('Staff@1234', ':deadbeef'), false);
-  assert.equal(verifyPassword('Staff@1234', ''), false);
-  assert.equal(verifyPassword('Staff@1234', null), false);
-  assert.equal(verifyPassword('Staff@1234', undefined), false);
-  assert.equal(verifyPassword('', hashPassword('Staff@1234')), false);
+  assert.equal(verifyPassword('TestPass#2026', 'salt:not-valid-hex'), false);
+  assert.equal(verifyPassword('TestPass#2026', ':deadbeef'), false);
+  assert.equal(verifyPassword('TestPass#2026', ''), false);
+  assert.equal(verifyPassword('TestPass#2026', null), false);
+  assert.equal(verifyPassword('TestPass#2026', undefined), false);
+  assert.equal(verifyPassword('', hashPassword('TestPass#2026')), false);
 });
 
 test('verifyPassword tolerates accidental whitespace around a stored hash string', () => {

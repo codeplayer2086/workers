@@ -237,15 +237,12 @@ export function AgentCustomersPage() {
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <div>
-              <p className="font-semibold">Central WhatsApp Gateway Is Not Connected Yet</p>
+              <p className="font-semibold">Direct WhatsApp Share Mode Active</p>
               <p className="mt-0.5 text-amber-900">
-                You can still save householder contacts here. Once{' '}
-                <span className="font-mono-tabular font-semibold">WHATSAPP_GATEWAY_URL</span>,{' '}
-                <span className="font-mono-tabular font-semibold">WHATSAPP_GATEWAY_API_KEY</span>,
-                and{' '}
-                <span className="font-mono-tabular font-semibold">WHATSAPP_CENTRAL_INSTANCE</span>{' '}
-                are set on the server, click <span className="font-semibold">Re-verify</span> and{' '}
-                <span className="font-semibold">Send CV</span>.
+                Central automated WhatsApp verification and batch dispatch are not connected yet.
+                You can still save householder contacts and click{' '}
+                <span className="font-semibold">Send CV</span> to download branded CVs and open
+                WhatsApp directly.
               </p>
             </div>
           </div>
@@ -441,15 +438,15 @@ export function AgentCustomersPage() {
 
         {/* Searchable Customer Directory Table */}
         <section className="rounded-xl border border-slate-200 bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               <h2 className="font-display text-base font-bold text-slate-900">
                 Saved Householders
               </h2>
               <div
                 role="group"
                 aria-label="Filter customers by WhatsApp status"
-                className="inline-flex max-w-full overflow-x-auto rounded-lg bg-slate-100 p-1"
+                className="flex max-w-full flex-wrap gap-1 rounded-lg bg-slate-100 p-1"
               >
                 {(
                   [
@@ -463,7 +460,7 @@ export function AgentCustomersPage() {
                     key={key}
                     type="button"
                     onClick={() => setStatusFilter(key)}
-                    className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                       statusFilter === key
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -519,111 +516,224 @@ export function AgentCustomersPage() {
                 : 'No householders match your search or status filter.'}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                    <th className="px-6 py-3 font-semibold">Householder</th>
-                    <th className="px-4 py-3 font-semibold">WhatsApp Number</th>
-                    <th className="px-4 py-3 font-semibold">Verification Status</th>
-                    <th className="px-4 py-3 text-right font-semibold">CVs Sent</th>
-                    <th className="px-6 py-3 text-right font-semibold">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredCustomers.map((customer) => {
-                    const sentCount = customer.shareLogs.filter((l) => l.status === 'SENT').length;
-                    return (
-                      <tr key={customer.id} className="hover:bg-slate-50/70">
-                        <td className="px-6 py-3.5 align-top">
+            <>
+              {/* Mobile Cards (< md) */}
+              <div className="divide-y divide-slate-100 md:hidden">
+                {filteredCustomers.map((customer) => {
+                  const sentCount = customer.shareLogs.filter((l) => l.status === 'SENT').length;
+                  const canSend = gatewayConfigured
+                    ? customer.whatsappStatus === 'VERIFIED'
+                    : customer.whatsappStatus !== 'NOT_REGISTERED';
+                  return (
+                    <div key={customer.id} className="space-y-3 p-4 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
                           <p className="font-semibold text-slate-900">{customer.fullName}</p>
+                          <p className="mt-0.5 font-mono-tabular text-slate-700">
+                            {formatNormalizedPhoneDisplay(
+                              customer.countryCode,
+                              customer.phoneNumber
+                            )}
+                          </p>
                           {customer.notes && (
-                            <p className="mt-0.5 max-w-xs truncate text-[11px] text-slate-500">
-                              {customer.notes}
-                            </p>
+                            <p className="mt-1 text-[11px] text-slate-500">{customer.notes}</p>
                           )}
-                        </td>
-                        <td className="px-4 py-3.5 align-top font-mono-tabular text-slate-800 whitespace-nowrap">
-                          {formatNormalizedPhoneDisplay(
-                            customer.countryCode,
-                            customer.phoneNumber
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5 align-top whitespace-nowrap">
-                          {customer.whatsappStatus === 'VERIFIED' ? (
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Verified on WhatsApp
-                            </span>
-                          ) : customer.whatsappStatus === 'NOT_REGISTERED' ? (
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-red-700">
-                              <XCircle className="h-3.5 w-3.5" />
-                              Not Registered
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700">
-                              <AlertCircle className="h-3.5 w-3.5" />
-                              Unverified
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5 text-right align-top font-mono-tabular font-semibold text-slate-900">
-                          {sentCount}
-                        </td>
-                        <td className="px-6 py-3.5 text-right align-top">
-                          <div className="inline-flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              disabled={customer.whatsappStatus !== 'VERIFIED'}
-                              onClick={() => setSendModalCustomerIds([customer.id])}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
-                            >
-                              <Send className="h-3 w-3" />
-                              <span>Send CV</span>
-                            </button>
+                        </div>
+                        <span className="shrink-0 font-mono-tabular text-[11px] font-semibold text-slate-600">
+                          {sentCount} sent
+                        </span>
+                      </div>
 
-                            <button
-                              type="button"
-                              onClick={() => setHistoryCustomerId(customer.id)}
-                              aria-label={`View CV history for ${customer.fullName}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                            >
-                              <History className="h-3.5 w-3.5 text-slate-500" />
-                              <span>History ({customer.shareLogs.length})</span>
-                            </button>
+                      <div className="flex items-center justify-between gap-2">
+                        {customer.whatsappStatus === 'VERIFIED' ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Verified on WhatsApp
+                          </span>
+                        ) : customer.whatsappStatus === 'NOT_REGISTERED' ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-red-700">
+                            <XCircle className="h-3.5 w-3.5" />
+                            Not Registered
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                            <AlertCircle className="h-3.5 w-3.5" />
+                            Unverified
+                          </span>
+                        )}
+                      </div>
 
-                            <button
-                              type="button"
-                              disabled={verifyingId === customer.id}
-                              onClick={() => handleReverify(customer)}
-                              aria-label={`Re-verify ${customer.fullName}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-                            >
-                              <RefreshCw
-                                className={`h-3.5 w-3.5 ${
-                                  verifyingId === customer.id ? 'animate-spin' : ''
-                                }`}
-                              />
-                              <span>Re-verify</span>
-                            </button>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={!canSend}
+                          onClick={() => setSendModalCustomerIds([customer.id])}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                        >
+                          <Send className="h-3 w-3" />
+                          <span>Send CV</span>
+                        </button>
 
-                            <button
-                              type="button"
-                              disabled={deletingId === customer.id}
-                              onClick={() => handleDelete(customer)}
-                              aria-label={`Delete ${customer.fullName}`}
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryCustomerId(customer.id)}
+                          aria-label={`View CV history for ${customer.fullName}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                        >
+                          <History className="h-3.5 w-3.5 text-slate-500" />
+                          <span>History ({customer.shareLogs.length})</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={!gatewayConfigured || verifyingId === customer.id}
+                          onClick={() => handleReverify(customer)}
+                          aria-label={`Re-verify ${customer.fullName}`}
+                          title={
+                            gatewayConfigured
+                              ? 'Verify number on central WhatsApp'
+                              : 'Central WhatsApp gateway is offline'
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              verifyingId === customer.id ? 'animate-spin' : ''
+                            }`}
+                          />
+                          <span>Re-verify</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={deletingId === customer.id}
+                          onClick={() => handleDelete(customer)}
+                          aria-label={`Delete ${customer.fullName}`}
+                          className="ml-auto rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table (md+) */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                      <th className="px-6 py-3 font-semibold">Householder</th>
+                      <th className="px-4 py-3 font-semibold">WhatsApp Number</th>
+                      <th className="px-4 py-3 font-semibold">Verification Status</th>
+                      <th className="px-4 py-3 text-right font-semibold">CVs Sent</th>
+                      <th className="px-6 py-3 text-right font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredCustomers.map((customer) => {
+                      const sentCount = customer.shareLogs.filter((l) => l.status === 'SENT').length;
+                      const canSend = gatewayConfigured
+                        ? customer.whatsappStatus === 'VERIFIED'
+                        : customer.whatsappStatus !== 'NOT_REGISTERED';
+                      return (
+                        <tr key={customer.id} className="hover:bg-slate-50/70">
+                          <td className="px-6 py-3.5 align-top">
+                            <p className="font-semibold text-slate-900">{customer.fullName}</p>
+                            {customer.notes && (
+                              <p className="mt-0.5 max-w-xs truncate text-[11px] text-slate-500">
+                                {customer.notes}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 align-top font-mono-tabular text-slate-800 whitespace-nowrap">
+                            {formatNormalizedPhoneDisplay(
+                              customer.countryCode,
+                              customer.phoneNumber
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 align-top whitespace-nowrap">
+                            {customer.whatsappStatus === 'VERIFIED' ? (
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Verified on WhatsApp
+                              </span>
+                            ) : customer.whatsappStatus === 'NOT_REGISTERED' ? (
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-red-700">
+                                <XCircle className="h-3.5 w-3.5" />
+                                Not Registered
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700">
+                                <AlertCircle className="h-3.5 w-3.5" />
+                                Unverified
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-right align-top font-mono-tabular font-semibold text-slate-900">
+                            {sentCount}
+                          </td>
+                          <td className="px-6 py-3.5 text-right align-top">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={!canSend}
+                                onClick={() => setSendModalCustomerIds([customer.id])}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                              >
+                                <Send className="h-3 w-3" />
+                                <span>Send CV</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setHistoryCustomerId(customer.id)}
+                                aria-label={`View CV history for ${customer.fullName}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                              >
+                                <History className="h-3.5 w-3.5 text-slate-500" />
+                                <span>History ({customer.shareLogs.length})</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={!gatewayConfigured || verifyingId === customer.id}
+                                onClick={() => handleReverify(customer)}
+                                aria-label={`Re-verify ${customer.fullName}`}
+                                title={
+                                  gatewayConfigured
+                                    ? 'Verify number on central WhatsApp'
+                                    : 'Central WhatsApp gateway is offline'
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+                              >
+                                <RefreshCw
+                                  className={`h-3.5 w-3.5 ${
+                                    verifyingId === customer.id ? 'animate-spin' : ''
+                                  }`}
+                                />
+                                <span>Re-verify</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={deletingId === customer.id}
+                                onClick={() => handleDelete(customer)}
+                                aria-label={`Delete ${customer.fullName}`}
+                                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </section>
       </div>
@@ -724,7 +834,11 @@ export function AgentCustomersPage() {
             <div className="border-t border-slate-200 p-4">
               <button
                 type="button"
-                disabled={historyCustomer.whatsappStatus !== 'VERIFIED'}
+                disabled={
+                  gatewayConfigured
+                    ? historyCustomer.whatsappStatus !== 'VERIFIED'
+                    : historyCustomer.whatsappStatus === 'NOT_REGISTERED'
+                }
                 onClick={() => {
                   const id = historyCustomer.id;
                   setHistoryCustomerId(null);

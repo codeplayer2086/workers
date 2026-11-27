@@ -12,6 +12,16 @@ export interface PortalUser {
   role: UserRole;
   companyId: string | null;
   isActive: boolean;
+  isSuperAdmin: boolean;
+}
+
+export interface AdminAdminRow {
+  id: string;
+  fullName: string;
+  email: string;
+  isActive: boolean;
+  isSuperAdmin: boolean;
+  createdAt: string;
 }
 
 export interface AdminAgentRow {
@@ -24,7 +34,6 @@ export interface AdminAgentRow {
   companyNameAr: string | null;
   isActive: boolean;
   createdAt: string;
-  visiblePassword: string | null;
 }
 
 export interface AdminEmployeeRow {
@@ -34,7 +43,13 @@ export interface AdminEmployeeRow {
   role: 'EMPLOYEE';
   isActive: boolean;
   createdAt: string;
-  visiblePassword: string | null;
+}
+
+export interface AdminPasswordResetResult {
+  id: string;
+  fullName: string;
+  email: string;
+  temporaryPassword: string;
 }
 
 export interface CompanyCvTemplate {

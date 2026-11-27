@@ -10,7 +10,11 @@ export const WHATSAPP_COUNTRY_CODES: Array<{
   { code: '+968', country: 'Oman', example: '9123 4567' },
   { code: '+973', country: 'Bahrain', example: '3612 3456' },
   { code: '+962', country: 'Jordan', example: '79 123 4567' },
+  { code: '+20', country: 'Egypt', example: '10 1234 5678' },
+  { code: '+961', country: 'Lebanon', example: '71 123 456' },
   { code: '+880', country: 'Bangladesh', example: '1711 234567' },
+  { code: '+44', country: 'United Kingdom', example: '7700 900123' },
+  { code: '+1', country: 'USA / Canada', example: '202 555 0143' },
 ];
 
 export type WhatsAppVerificationStatus = 'VERIFIED' | 'NOT_REGISTERED' | 'UNVERIFIED';
@@ -161,6 +165,78 @@ export function buildWhatsAppCvCaption(input: {
   return `${body}\n\n—\n${signature}`;
 }
 
+export function buildMultiWorkerWhatsAppCaption(input: {
+  customCaption?: string | null;
+  agentName: string;
+  companyName: string;
+  workers: Array<{ workerCode: string; workerName: string }>;
+  language: 'EN' | 'AR';
+}): string {
+  if (input.workers.length <= 1) {
+    const single = input.workers[0] ?? { workerCode: '', workerName: 'Candidate' };
+    return buildWhatsAppCvCaption({
+      customCaption: input.customCaption,
+      agentName: input.agentName,
+      companyName: input.companyName,
+      workerCode: single.workerCode,
+      workerName: single.workerName,
+      language: input.language,
+    });
+  }
+
+  const agent = input.agentName.trim() || 'Authorized Agent';
+  const company = input.companyName.trim() || 'Partner Recruitment Agency';
+  const candidateLines = input.workers
+    .map((w) => `• ${w.workerName} (${w.workerCode})`)
+    .join('\n');
+
+  const defaultBody =
+    input.language === 'AR'
+      ? `السير الذاتية لعدد ${input.workers.length} مرشحين:\n${candidateLines}\nيرجى المراجعة وإفادتنا برأيكم.`
+      : `Candidate CV dossiers (${input.workers.length} candidates):\n${candidateLines}\nPlease review and let us know which candidate(s) you would like to proceed with.`;
+
+  const custom = (input.customCaption || '').trim();
+  const signature = `Sent on behalf of ${agent} — ${company}`;
+  const body = custom
+    ? custom.includes(signature)
+      ? custom
+      : `${custom}\n\n${candidateLines}`
+    : defaultBody;
+
+  if (body.includes(signature)) {
+    return body;
+  }
+
+  return `${body}\n\n—\n${signature}`;
+}
+
+export function serializeWorkerIdsQuery(workerIds: string[]): string {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const id of workerIds) {
+    const clean = id.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      ordered.push(clean);
+    }
+  }
+  return ordered.join(',');
+}
+
+export function parseSelectedWorkerIdsQuery(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const part of raw.split(',')) {
+    const clean = part.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      ordered.push(clean);
+    }
+  }
+  return ordered;
+}
+
 export function stripBase64DataUrl(
   rawBase64: string,
   format: 'PDF' | 'PNG'
@@ -172,4 +248,17 @@ export function stripBase64DataUrl(
     mimetype: format === 'PDF' ? 'application/pdf' : 'image/png',
     mediatype: format === 'PDF' ? 'document' : 'image',
   };
+}
+
+export function buildWhatsAppDirectUrl(phoneDigitsOrDisplay: string, message?: string): string {
+  const digits = phoneDigitsOrDisplay.replace(/\D/g, '');
+  if (!digits) {
+    throw new Error('Phone number is required to open WhatsApp');
+  }
+  const base = `https://wa.me/${digits}`;
+  const trimmed = (message || '').trim();
+  if (!trimmed) {
+    return base;
+  }
+  return `${base}?text=${encodeURIComponent(trimmed)}`;
 }

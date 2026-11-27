@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Building2, Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Building2, Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export function LoginPage() {
-  const { loginWithCredentials, loginWithGoogle } = useAuth();
+  const { loginWithCredentials } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
@@ -31,25 +31,6 @@ export function LoginPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      const user = await loginWithGoogle();
-      redirectForRole(user.role);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google Sign-In failed');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const fillDemo = (demoEmail: string, demoPassword: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    setError(null);
   };
 
   return (
@@ -107,7 +88,7 @@ export function LoginPage() {
             </div>
             <h2 className="font-display text-2xl font-bold text-slate-900">Portal Sign In</h2>
             <p className="mt-1 text-sm text-slate-600">
-              Sign in with your agency-issued credentials or authorized Google account.
+              Sign in with your agency-issued credentials.
             </p>
           </div>
 
@@ -176,55 +157,6 @@ export function LoginPage() {
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>
-
-          <div className="relative flex items-center py-1">
-            <div className="flex-grow border-t border-slate-200" />
-            <span className="mx-3 shrink-0 text-xs text-slate-400">or</span>
-            <div className="flex-grow border-t border-slate-200" />
-          </div>
-
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleGoogleSignIn}
-            className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50"
-          >
-            <ShieldCheck className="h-4 w-4 text-sky-600" />
-            <span>Sign in with Google</span>
-          </button>
-
-          {/* Role Credentials Quick-Fill for Verification */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-semibold text-slate-700">
-              Seeded Portal Accounts (Quick Fill)
-            </p>
-            <div className="mt-2.5 grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => fillDemo('admin@dhakarecruit.com', 'Admin@1234')}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-left text-xs font-medium text-slate-800 hover:border-sky-400 hover:bg-sky-50"
-              >
-                <span className="block font-semibold">Admin</span>
-                <span className="block truncate text-[11px] text-slate-500">Dhaka HQ</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo('employee@dhakarecruit.com', 'Staff@1234')}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-left text-xs font-medium text-slate-800 hover:border-sky-400 hover:bg-sky-50"
-              >
-                <span className="block font-semibold">Employee</span>
-                <span className="block truncate text-[11px] text-slate-500">Staff Portal</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo('agent.riyadh@aljazira.sa', 'Agent@1234')}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-left text-xs font-medium text-slate-800 hover:border-sky-400 hover:bg-sky-50"
-              >
-                <span className="block font-semibold">Saudi Agent</span>
-                <span className="block truncate text-[11px] text-slate-500">Al-Jazira</span>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

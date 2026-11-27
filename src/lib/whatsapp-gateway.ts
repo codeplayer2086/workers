@@ -8,7 +8,7 @@ import {
 
 export class GatewayNotConfiguredError extends Error {
   constructor(
-    message = 'Central WhatsApp gateway is not configured. Set WHATSAPP_GATEWAY_URL, WHATSAPP_GATEWAY_API_KEY, and WHATSAPP_CENTRAL_INSTANCE in .env.'
+    message = 'Central automated WhatsApp gateway is not connected yet. You can still use Direct WhatsApp Share or contact your administrator.'
   ) {
     super(message);
     this.name = 'GatewayNotConfiguredError';

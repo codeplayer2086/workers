@@ -53,43 +53,122 @@ export const cvTemplateUpdateSchema = z.object({
   visibleFields: visibleFieldsSchema,
 });
 
-export const createAgentSchema = z.object({
-  companyId: z.string().trim().min(1, 'Company selection is required before creating an agent'),
-  fullName: z.string().trim().min(2, 'Agent name is required'),
-  email: z.string().trim().email('Valid email address is required'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
-});
+export const MIN_PASSWORD_LENGTH = 10;
 
-export const createEmployeeSchema = z.object({
-  fullName: z.string().trim().min(2, 'Employee name is required'),
-  email: z.string().trim().email('Valid email address is required'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
-});
+export function getPasswordPolicyError(
+  password: string,
+  identity: { email?: string; fullName?: string }
+): string | null {
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
+  }
+  const normalizedPwd = password.trim().toLowerCase();
+  const normalizedEmail = (identity.email ?? '').trim().toLowerCase();
+  const normalizedName = (identity.fullName ?? '').trim().toLowerCase();
+  if (normalizedEmail && normalizedPwd === normalizedEmail) {
+    return 'Password must not be the same as your email address';
+  }
+  if (normalizedName && normalizedPwd === normalizedName) {
+    return 'Password must not be the same as your name';
+  }
+  return null;
+}
 
-export const adminUpdateUserSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name is required'),
-  email: z.string().trim().email('Valid email address is required'),
-  password: z
-    .string()
-    .optional()
-    .transform((v) => (typeof v === 'string' && v.trim().length === 0 ? undefined : v))
-    .refine((v) => v === undefined || v.length >= 6, {
-      message: 'Password must be at least 6 characters',
-    }),
-  companyId: z.string().trim().optional().nullable(),
-});
+export const createAgentSchema = z
+  .object({
+    companyId: z.string().trim().min(1, 'Company selection is required before creating an agent'),
+    fullName: z.string().trim().min(2, 'Agent name is required'),
+    email: z.string().trim().email('Valid email address is required'),
+    password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
+  })
+  .superRefine((data, ctx) => {
+    const err = getPasswordPolicyError(data.password, {
+      email: data.email,
+      fullName: data.fullName,
+    });
+    if (err) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: err });
+    }
+  });
 
-export const selfProfileUpdateSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name is required'),
-  email: z.string().trim().email('Valid email address is required'),
-  password: z
-    .string()
-    .optional()
-    .transform((v) => (typeof v === 'string' && v.trim().length === 0 ? undefined : v))
-    .refine((v) => v === undefined || v.length >= 6, {
-      message: 'Password must be at least 6 characters',
-    }),
-});
+export const createEmployeeSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Employee name is required'),
+    email: z.string().trim().email('Valid email address is required'),
+    password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
+  })
+  .superRefine((data, ctx) => {
+    const err = getPasswordPolicyError(data.password, {
+      email: data.email,
+      fullName: data.fullName,
+    });
+    if (err) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: err });
+    }
+  });
+
+export const createAdminSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Admin name is required'),
+    email: z.string().trim().email('Valid email address is required'),
+    password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
+  })
+  .superRefine((data, ctx) => {
+    const err = getPasswordPolicyError(data.password, {
+      email: data.email,
+      fullName: data.fullName,
+    });
+    if (err) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: err });
+    }
+  });
+
+export const adminUpdateUserSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Full name is required'),
+    email: z.string().trim().email('Valid email address is required'),
+    password: z
+      .string()
+      .optional()
+      .transform((v) => (typeof v === 'string' && v.trim().length === 0 ? undefined : v))
+      .refine((v) => v === undefined || v.length >= MIN_PASSWORD_LENGTH, {
+        message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+      }),
+    companyId: z.string().trim().optional().nullable(),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.password) return;
+    const err = getPasswordPolicyError(data.password, {
+      email: data.email,
+      fullName: data.fullName,
+    });
+    if (err) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: err });
+    }
+  });
+
+export const selfProfileUpdateSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Full name is required'),
+    email: z.string().trim().email('Valid email address is required'),
+    password: z
+      .string()
+      .optional()
+      .transform((v) => (typeof v === 'string' && v.trim().length === 0 ? undefined : v))
+      .refine((v) => v === undefined || v.length >= MIN_PASSWORD_LENGTH, {
+        message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+      }),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.password) return;
+    const err = getPasswordPolicyError(data.password, {
+      email: data.email,
+      fullName: data.fullName,
+    });
+    if (err) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: err });
+    }
+  });
 
 export const workerInputSchema = z.object({
   status: workerStatusSchema.default('DRAFT'),

@@ -87,16 +87,16 @@ export const users = mysqlTable(
   'users',
   {
     id: varchar('id', { length: 64 }).primaryKey(),
-    uid: varchar('uid', { length: 128 }).unique(),
     fullName: varchar('full_name', { length: 255 }).notNull(),
     email: varchar('email', { length: 255 }).notNull().unique(),
     passwordHash: text('password_hash').notNull(),
-    encryptedPassword: text('encrypted_password'),
     role: mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'AGENT']).notNull(),
     companyId: varchar('company_id', { length: 64 }).references(() => companies.id, {
       onDelete: 'restrict',
     }),
     isActive: boolean('is_active').notNull().default(true),
+    isSuperAdmin: boolean('is_super_admin').notNull().default(false),
+    tokenVersion: int('token_version').notNull().default(0),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
   },

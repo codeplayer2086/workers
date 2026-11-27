@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2, ClipboardList, Globe2, House, LogOut, Menu, MessageCircle, Plane,
-  Search, ShieldCheck, UserCheck, UserCircle, UserPlus, Users, X,
+  Search, Send, ShieldCheck, UserCheck, UserCircle, UserPlus, Users, X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -28,6 +28,7 @@ const navigation = {
   AGENT: [
     { label: 'Dashboard', to: '/agent', icon: House },
     { label: 'Browse Workers', to: agentDirectory, icon: Users, nested: true },
+    { label: 'Send CV', to: '/agent/send-cv', icon: Send },
     { label: 'My Customers', to: '/agent/customers', icon: MessageCircle },
     profile,
   ],
@@ -91,11 +92,25 @@ export function DashboardShell({
 
   if (!user) return null;
 
-  const items = navigation[user.role];
+  const items =
+    user.role === 'ADMIN'
+      ? user.isSuperAdmin
+        ? [
+            ...navigation.ADMIN.slice(0, 2),
+            { label: 'Admins', to: '/admin/admins', icon: ShieldCheck },
+            ...navigation.ADMIN.slice(2),
+          ]
+        : navigation.ADMIN
+      : navigation[user.role];
   const homePath = items[0].to;
   const isHome = location.pathname === homePath;
   const directory = user.role === 'AGENT' ? agentDirectory : workerDirectory;
-  const roleLabel = { ADMIN: 'Administrator', EMPLOYEE: 'Employee', AGENT: 'International Agent' }[user.role];
+  const roleLabel =
+    user.role === 'ADMIN'
+      ? user.isSuperAdmin
+        ? 'Super Administrator'
+        : 'Administrator'
+      : { EMPLOYEE: 'Employee', AGENT: 'International Agent' }[user.role];
   const accountName = user.role === 'AGENT' ? company?.nameEn || user.fullName : user.fullName;
   const initials = accountName.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
 

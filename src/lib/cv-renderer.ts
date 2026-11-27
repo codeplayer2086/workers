@@ -26,7 +26,9 @@ async function prepareNodeImages(
           const dataUrl = await fetchAuthenticatedDataUrl(currentSrc);
           img.src = dataUrl;
         } catch {
-          // Keep original src if inline fetch fails
+          // Use transparent 1x1 fallback so missing/404 images never abort CV PDF/PNG generation
+          img.src =
+            'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
         }
       }
       if (!img.complete) {

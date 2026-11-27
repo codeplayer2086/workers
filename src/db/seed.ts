@@ -1,66 +1,147 @@
-import { count } from 'drizzle-orm';
-import { db, pool } from './index.ts';
+import crypto from 'node:crypto';
+import { and, count, eq, ne, sql } from 'drizzle-orm';
+import { db } from './index.ts';
 import {
-  agentCustomers,
   auditLogs,
   companies,
   companyCvTemplates,
-  cvDownloadLogs,
-  cvShareLogs,
   users,
   workerDocuments,
   workers,
 } from './schema.ts';
-import { hashPassword } from '../lib/server-auth.ts';
-import { encryptPasswordForAdmin } from '../lib/password-vault.ts';
 import { ensureSeedAssetsInPrivateStorage } from '../lib/image-storage.ts';
+import { validateSuperAdminConfig } from '../lib/security-utils.ts';
+import { invalidateUserAuthCache } from '../lib/server-auth.ts';
+import { syncSuperAdminAccount } from '../lib/super-admin-sync.ts';
 import { ensureMySqlTablesExist } from './bootstrap.ts';
 
-let seedPromise: Promise<void> | null = null;
+let initPromise: Promise<void> | null = null;
 
 export async function ensureDatabaseSeeded(): Promise<void> {
-  if (!seedPromise) {
-    seedPromise = runSeed().catch((err) => {
-      seedPromise = null;
+  if (!initPromise) {
+    initPromise = runStartupInit().catch((err) => {
+      initPromise = null;
       throw err;
     });
   }
-  return seedPromise;
+  return initPromise;
 }
 
-async function isDatabaseReadyAndSeeded(): Promise<boolean> {
-  try {
-    const [rows] = await pool.query(`
-      SELECT
-        (SELECT 1 FROM companies LIMIT 1) AS has_companies,
-        (SELECT encrypted_password FROM users LIMIT 1) AS enc_col_check,
-        (SELECT 1 FROM agent_customers LIMIT 1) AS has_customers,
-        (SELECT 1 FROM cv_share_logs LIMIT 1) AS has_share_logs
-    `);
-    const row = Array.isArray(rows) ? (rows[0] as Record<string, unknown> | undefined) : undefined;
-    return Boolean(row && Number(row.has_companies ?? 0) > 0);
-  } catch {
-    return false;
-  }
+async function syncSuperAdminFromEnv(): Promise<void> {
+  const config = validateSuperAdminConfig(process.env);
+  await syncSuperAdminAccount(config, {
+    async findByEmail(email) {
+      const [row] = await db
+        .select({
+          id: users.id,
+          fullName: users.fullName,
+          email: users.email,
+          passwordHash: users.passwordHash,
+          role: users.role,
+          companyId: users.companyId,
+          isActive: users.isActive,
+          isSuperAdmin: users.isSuperAdmin,
+          tokenVersion: users.tokenVersion,
+        })
+        .from(users)
+        .where(eq(users.email, email))
+        .limit(1);
+      return row ?? null;
+    },
+    async insertSuperAdmin(input) {
+      const id = `usr_${crypto.randomUUID().slice(0, 10)}`;
+      await db.insert(users).values({
+        id,
+        fullName: input.fullName,
+        email: input.email,
+        passwordHash: input.passwordHash,
+        role: 'ADMIN',
+        companyId: null,
+        isActive: true,
+        isSuperAdmin: true,
+        tokenVersion: 0,
+      });
+      const [created] = await db
+        .select({
+          id: users.id,
+          fullName: users.fullName,
+          email: users.email,
+          passwordHash: users.passwordHash,
+          role: users.role,
+          companyId: users.companyId,
+          isActive: users.isActive,
+          isSuperAdmin: users.isSuperAdmin,
+          tokenVersion: users.tokenVersion,
+        })
+        .from(users)
+        .where(eq(users.id, id))
+        .limit(1);
+      return created;
+    },
+    async updateToSuperAdmin(id, input) {
+      await db
+        .update(users)
+        .set({
+          fullName: input.fullName,
+          passwordHash: input.passwordHash,
+          role: 'ADMIN',
+          companyId: null,
+          isActive: true,
+          isSuperAdmin: true,
+          updatedAt: new Date(),
+          ...(input.incrementTokenVersion
+            ? { tokenVersion: sql`${users.tokenVersion} + 1` }
+            : {}),
+        })
+        .where(eq(users.id, id));
+    },
+    async demoteOtherSuperAdmins(exceptEmail) {
+      const others = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.isSuperAdmin, true), ne(users.email, exceptEmail)));
+      if (others.length === 0) return [];
+      await db
+        .update(users)
+        .set({
+          isSuperAdmin: false,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(users.isSuperAdmin, true), ne(users.email, exceptEmail)));
+      return others.map((row) => row.id);
+    },
+    async writeSyncAudit(targetUserId, metadata) {
+      await db.insert(auditLogs).values({
+        id: `aud_${crypto.randomUUID().slice(0, 12)}`,
+        actorId: targetUserId,
+        action: 'SUPER_ADMIN_SYNCED',
+        entityType: 'User',
+        entityId: targetUserId,
+        metadata,
+      });
+    },
+    invalidateCache(userId) {
+      invalidateUserAuthCache(userId);
+    },
+  });
 }
 
-async function runSeed(): Promise<void> {
-  const [, alreadyReady] = await Promise.all([
-    ensureSeedAssetsInPrivateStorage(),
-    isDatabaseReadyAndSeeded(),
-  ]);
-  if (alreadyReady) {
+async function runStartupInit(): Promise<void> {
+  await ensureMySqlTablesExist();
+  await syncSuperAdminFromEnv();
+
+  if (process.env.ALLOW_DEMO_SEED !== 'true') {
     return;
   }
 
-  await ensureMySqlTablesExist();
+  await ensureSeedAssetsInPrivateStorage();
 
   const existingCompanies = await db.select({ value: count() }).from(companies);
   if (Number(existingCompanies[0]?.value ?? 0) > 0) {
     return;
   }
 
-  // 1. Seed International Saudi Companies + CV Templates
+  // 1. Seed International Saudi Companies + CV Templates (only when ALLOW_DEMO_SEED=true)
   await db.insert(companies).values([
     {
       id: 'comp_aljazira',
@@ -135,61 +216,12 @@ async function runSeed(): Promise<void> {
     },
   ]);
 
-  // 2. Seed Internal Users (Admin, Employees, Agents)
-  await db.insert(users).values([
-    {
-      id: 'usr_admin_1',
-      fullName: 'Tariqul Islam',
-      email: 'admin@dhakarecruit.com',
-      passwordHash: hashPassword('Admin@1234'),
-      encryptedPassword: encryptPasswordForAdmin('Admin@1234'),
-      role: 'ADMIN',
-      companyId: null,
-      isActive: true,
-    },
-    {
-      id: 'usr_emp_1',
-      fullName: 'Farhana Rahman',
-      email: 'employee@dhakarecruit.com',
-      passwordHash: hashPassword('Staff@1234'),
-      encryptedPassword: encryptPasswordForAdmin('Staff@1234'),
-      role: 'EMPLOYEE',
-      companyId: null,
-      isActive: true,
-    },
-    {
-      id: 'usr_emp_2',
-      fullName: 'Mahmudul Hasan',
-      email: 'mahmud@dhakarecruit.com',
-      passwordHash: hashPassword('Staff@1234'),
-      encryptedPassword: encryptPasswordForAdmin('Staff@1234'),
-      role: 'EMPLOYEE',
-      companyId: null,
-      isActive: true,
-    },
-    {
-      id: 'usr_agent_1',
-      fullName: 'Fahad Al-Qahtani',
-      email: 'agent.riyadh@aljazira.sa',
-      passwordHash: hashPassword('Agent@1234'),
-      encryptedPassword: encryptPasswordForAdmin('Agent@1234'),
-      role: 'AGENT',
-      companyId: 'comp_aljazira',
-      isActive: true,
-    },
-    {
-      id: 'usr_agent_2',
-      fullName: 'Omar Al-Ghamdi',
-      email: 'agent.jeddah@alnoor.sa',
-      passwordHash: hashPassword('Agent@1234'),
-      encryptedPassword: encryptPasswordForAdmin('Agent@1234'),
-      role: 'AGENT',
-      companyId: 'comp_alnoor',
-      isActive: true,
-    },
-  ]);
+  // Seed demo workers only if an existing user exists to own them (no default users or passwords)
+  const [ownerUser] = await db.select({ id: users.id }).from(users).limit(1);
+  if (!ownerUser) {
+    return;
+  }
 
-  // 3. Seed Workers (3 PUBLISHED, 1 DRAFT, 1 CONTRACTED)
   await db.insert(workers).values([
     {
       id: 'wkr_0001',
@@ -241,8 +273,8 @@ async function runSeed(): Promise<void> {
         'عاملة منزلية ذات خبرة في الرياض، ملمة بآداب الأسرة السعودية، وتجيد إعداد الكبسة والمندي ورعاية الأطفال.',
       facePhotoPath: '/api/files/face/seed_amina_face.webp',
       fullBodyPhotoPath: '/api/files/full/seed_amina_full.webp',
-      registeredById: 'usr_emp_1',
-      updatedById: 'usr_emp_1',
+      registeredById: ownerUser.id,
+      updatedById: ownerUser.id,
     },
     {
       id: 'wkr_0002',
@@ -291,8 +323,8 @@ async function runSeed(): Promise<void> {
         'سائق خاص بخبرة 5 سنوات لدى عائلات في جدة والرياض، يتحدث العربية بطلاقة ويجيد استخدام أنظمة الملاحة.',
       facePhotoPath: '/api/files/face/seed_karim_face.webp',
       fullBodyPhotoPath: '/api/files/full/seed_karim_full.webp',
-      registeredById: 'usr_emp_2',
-      updatedById: 'usr_emp_2',
+      registeredById: ownerUser.id,
+      updatedById: ownerUser.id,
     },
     {
       id: 'wkr_0003',
@@ -341,8 +373,8 @@ async function runSeed(): Promise<void> {
         'مرشحة جديدة متدربة في مركز التدريب في دكا على رعاية الرضع والنظافة والأعمال المنزلية.',
       facePhotoPath: '/api/files/face/seed_amina_face.webp',
       fullBodyPhotoPath: '/api/files/full/seed_amina_full.webp',
-      registeredById: 'usr_emp_1',
-      updatedById: 'usr_emp_1',
+      registeredById: ownerUser.id,
+      updatedById: ownerUser.id,
     },
     {
       id: 'wkr_0004',
@@ -389,8 +421,8 @@ async function runSeed(): Promise<void> {
       notesAr: 'بانتظار رفع الفحص الطبي قبل النشر للمكاتب.',
       facePhotoPath: '/api/files/face/seed_amina_face.webp',
       fullBodyPhotoPath: '/api/files/full/seed_amina_full.webp',
-      registeredById: 'usr_emp_1',
-      updatedById: 'usr_emp_1',
+      registeredById: ownerUser.id,
+      updatedById: ownerUser.id,
     },
     {
       id: 'wkr_0005',
@@ -440,12 +472,11 @@ async function runSeed(): Promise<void> {
       contractedCompanyId: 'comp_aljazira',
       contractedAt: new Date('2026-10-28T00:00:00Z'),
       contractedNotes: 'Visa stamped and flight scheduled via Hazrat Shahjalal Intl.',
-      registeredById: 'usr_emp_2',
-      updatedById: 'usr_admin_1',
+      registeredById: ownerUser.id,
+      updatedById: ownerUser.id,
     },
   ]);
 
-  // 4. Seed Internal Compliance Documents (Strictly hidden from AGENT)
   await db.insert(workerDocuments).values([
     {
       id: 'doc_001',
@@ -453,7 +484,7 @@ async function runSeed(): Promise<void> {
       docType: 'PASSPORT_SCAN',
       fileName: 'Amina_Begum_Passport_Bio.pdf',
       filePath: '/api/files/face/seed_amina_face.webp',
-      uploadedById: 'usr_emp_1',
+      uploadedById: ownerUser.id,
     },
     {
       id: 'doc_002',
@@ -461,7 +492,7 @@ async function runSeed(): Promise<void> {
       docType: 'GAMCA_MEDICAL',
       fileName: 'Amina_GAMCA_Fit_Report.pdf',
       filePath: '/api/files/face/seed_amina_face.webp',
-      uploadedById: 'usr_emp_1',
+      uploadedById: ownerUser.id,
     },
     {
       id: 'doc_003',
@@ -469,105 +500,18 @@ async function runSeed(): Promise<void> {
       docType: 'POLICE_CLEARANCE',
       fileName: 'Karim_Uddin_PCC_Dhaka.pdf',
       filePath: '/api/files/face/seed_karim_face.webp',
-      uploadedById: 'usr_emp_2',
-    },
-  ]);
-
-  // 5. Seed CV Download Logs & Audit Logs
-  await db.insert(cvDownloadLogs).values([
-    {
-      id: 'cvlog_001',
-      workerId: 'wkr_0001',
-      agentId: 'usr_agent_1',
-      companyId: 'comp_aljazira',
-      language: 'AR',
-      format: 'PDF',
-      downloadedAt: new Date(Date.now() - 1000 * 60 * 60 * 5),
-    },
-    {
-      id: 'cvlog_002',
-      workerId: 'wkr_0002',
-      agentId: 'usr_agent_2',
-      companyId: 'comp_alnoor',
-      language: 'EN',
-      format: 'PNG',
-      downloadedAt: new Date(Date.now() - 1000 * 60 * 60 * 2),
+      uploadedById: ownerUser.id,
     },
   ]);
 
   await db.insert(auditLogs).values([
     {
       id: 'aud_001',
-      actorId: 'usr_admin_1',
+      actorId: ownerUser.id,
       action: 'COMPANY_CREATED',
       entityType: 'Company',
       entityId: 'comp_aljazira',
       metadata: { nameEn: 'Al-Jazira International Manpower' },
     },
-    {
-      id: 'aud_002',
-      actorId: 'usr_emp_1',
-      action: 'WORKER_PUBLISHED',
-      entityType: 'Worker',
-      entityId: 'wkr_0001',
-      metadata: { workerCode: 'WKR-2026-0001', fullNameEn: 'Amina Begum' },
-    },
-    {
-      id: 'aud_003',
-      actorId: 'usr_admin_1',
-      action: 'WORKER_CONTRACTED',
-      entityType: 'Worker',
-      entityId: 'wkr_0005',
-      metadata: { workerCode: 'WKR-2026-0005', contractedCompanyId: 'comp_aljazira' },
-    },
-  ]);
-
-  // 6. Seed Private Per-Agent Householder Directory & Sample Share Log
-  await db.insert(agentCustomers).values([
-    {
-      id: 'cust_seed_1',
-      agentId: 'usr_agent_1',
-      fullName: 'Abdullah Al-Mansoor',
-      countryCode: '+966',
-      phoneNumber: '966501234567',
-      whatsappJid: '966501234567@s.whatsapp.net',
-      whatsappStatus: 'VERIFIED',
-      notes: 'Looking for experienced housemaid for Riyadh villa family of 4.',
-    },
-    {
-      id: 'cust_seed_2',
-      agentId: 'usr_agent_1',
-      fullName: 'Noura Al-Harbi',
-      countryCode: '+966',
-      phoneNumber: '966558887766',
-      whatsappJid: '966558887766@s.whatsapp.net',
-      whatsappStatus: 'VERIFIED',
-      notes: 'Needs bilingual nanny / baby care specialist.',
-    },
-    {
-      id: 'cust_seed_3',
-      agentId: 'usr_agent_2',
-      fullName: 'Khalid Al-Zahrani',
-      countryCode: '+966',
-      phoneNumber: '966543210987',
-      whatsappJid: null,
-      whatsappStatus: 'NOT_REGISTERED',
-      notes: 'Jeddah family inquiry — secondary mobile number.',
-    },
-  ]);
-
-  await db.insert(cvShareLogs).values([
-    {
-      id: 'shlog_seed_1',
-      agentId: 'usr_agent_1',
-      customerId: 'cust_seed_1',
-      workerId: 'wkr_0001',
-      language: 'AR',
-      format: 'PDF',
-      status: 'SENT',
-      errorMsg: null,
-      sentAt: new Date(Date.now() - 1000 * 60 * 60 * 3),
-    },
   ]);
 }
-

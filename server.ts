@@ -5,8 +5,10 @@ import crypto from 'node:crypto';
 import express from 'express';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import multer from 'multer';
-import { and, count, desc, eq, gte, inArray, like, lte, ne, or } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, like, lte, ne, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import {
   agentCustomers,
@@ -22,11 +24,14 @@ import {
 import { ensureDatabaseSeeded } from './src/db/seed.ts';
 import {
   clearSessionCookie,
+  hashPassword,
   hashPasswordAsync,
   invalidateUserAuthCache,
+  isHttpsRequest,
   primeUserAuthCache,
   requireAuth,
   requireRole,
+  requireSuperAdmin,
   setSessionCookie,
   signSessionToken,
   verifyPasswordAsync,
@@ -37,6 +42,7 @@ import {
   adminUpdateUserSchema,
   companyCreateSchema,
   contractWorkerSchema,
+  createAdminSchema,
   createAgentCustomerSchema,
   createAgentSchema,
   createEmployeeSchema,
@@ -56,7 +62,6 @@ import {
   translateCompanyNameToArabic,
   translateWorkerFieldsToArabic,
 } from './src/lib/arabic-translator.ts';
-import { decryptPasswordForAdmin, encryptPasswordForAdmin } from './src/lib/password-vault.ts';
 import { calculateAge } from './src/lib/cv-dictionary.ts';
 import { isMysqlConfigured } from './src/lib/runtime-config.ts';
 import { buildWorkerAlerts } from './src/lib/admin-analytics.ts';
@@ -76,8 +81,15 @@ import {
   sendCvMediaViaCentralWhatsApp,
   verifyNumberOnCentralWhatsApp,
 } from './src/lib/whatsapp-gateway.ts';
+import {
+  generateTemporaryPassword,
+  isAllowedCsrfOrigin,
+  validateSessionSecret,
+  validateSuperAdminConfig,
+} from './src/lib/security-utils.ts';
 
 const PORT = Number(process.env.PORT || 3000);
+const DUMMY_PASSWORD_HASH = hashPassword(crypto.randomBytes(24).toString('hex'));
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 12 * 1024 * 1024 },
@@ -182,6 +194,7 @@ async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
         role: 'ADMIN' | 'EMPLOYEE' | 'AGENT';
         companyId: string | null;
         isActive: boolean;
+        isSuperAdmin: boolean;
       }
     | undefined;
 
@@ -194,6 +207,7 @@ async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
         role: users.role,
         companyId: users.companyId,
         isActive: users.isActive,
+        isSuperAdmin: users.isSuperAdmin,
       })
       .from(users)
       .where(eq(users.id, userOrId))
@@ -217,6 +231,7 @@ async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
       role: userRow.role,
       companyId: userRow.companyId,
       isActive: userRow.isActive,
+      isSuperAdmin: userRow.isSuperAdmin,
     },
     company,
     template,
@@ -224,11 +239,91 @@ async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
 }
 
 function createApp() {
+  validateSessionSecret(process.env.SESSION_SECRET);
+  validateSuperAdminConfig(process.env);
+
   const app = express();
   app.set('trust proxy', 1);
+  app.use(
+    helmet({
+      frameguard: false,
+      hsts: false,
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      contentSecurityPolicy: {
+        useDefaults: true,
+        reportOnly: true,
+        directives: {
+          'frame-ancestors': [
+            "'self'",
+            'https://aistudio.google.com',
+            'https://*.google.com',
+            'https://*.googleusercontent.com',
+            'https://*.run.app',
+          ],
+          'img-src': ["'self'", 'data:', 'blob:', 'https:'],
+          'script-src': ["'self'", "'unsafe-inline'"],
+          'connect-src': ["'self'", 'https:', 'wss:'],
+          'upgrade-insecure-requests': null,
+        },
+      },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    })
+  );
+  app.use((req, res, next) => {
+    if (isHttpsRequest(req)) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
   app.use(compression());
-  app.use(express.json({ limit: '16mb' }));
+
+  const jsonParser2mb = express.json({ limit: '2mb' });
+  const jsonParser16mb = express.json({ limit: '16mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/whatsapp/send-cv') {
+      jsonParser16mb(req, res, next);
+    } else {
+      jsonParser2mb(req, res, next);
+    }
+  });
   app.use(cookieParser());
+
+  // CSRF defense for cookie-authenticated and browser cross-origin state-changing API requests
+  app.use('/api', (req, res, next) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())) {
+      next();
+      return;
+    }
+    const authHeader = req.headers.authorization;
+    const hasBearer = Boolean(authHeader && authHeader.startsWith('Bearer '));
+    const hasCookie =
+      typeof req.cookies?.maktab_session === 'string' && req.cookies.maktab_session.length > 0;
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const refererHeader = typeof req.headers.referer === 'string' ? req.headers.referer : undefined;
+    const host = req.get('x-forwarded-host') || req.get('host');
+    const requestOrigin = host
+      ? `${isHttpsRequest(req) ? 'https' : req.protocol}://${host}`
+      : undefined;
+
+    if ((!hasBearer && hasCookie) || Boolean(originHeader)) {
+      if (req.headers['x-requested-with'] !== 'portal') {
+        res.status(403).json({ error: 'CSRF validation failed: missing required header' });
+        return;
+      }
+      if (
+        !isAllowedCsrfOrigin({
+          originHeader,
+          refererHeader,
+          requestOrigin,
+          appUrl: process.env.APP_URL,
+        })
+      ) {
+        res.status(403).json({ error: 'CSRF validation failed: untrusted origin' });
+        return;
+      }
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -267,8 +362,30 @@ function createApp() {
     }
   });
 
-  // ── AUTHENTICATION ──────────────────────────────────────────────────────────
-  app.post('/api/auth/login', async (req, res) => {
+  // ── AUTHENTICATION & RATE LIMITING ──────────────────────────────────────────
+  const authGlobalLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many authentication requests. Please try again later.' },
+  });
+  app.use('/api/auth', authGlobalLimiter);
+
+  const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => {
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      const ip = ipKeyGenerator(req.ip || '127.0.0.1');
+      return `${ip}:${email}`;
+    },
+    message: { error: 'Too many login attempts. Please wait 15 minutes and try again.' },
+  });
+
+  app.post('/api/auth/login', loginLimiter, async (req, res) => {
     try {
       const email = String(req.body?.email ?? '').trim().toLowerCase();
       const password = String(req.body?.password ?? '');
@@ -278,28 +395,49 @@ function createApp() {
       }
 
       const [userRow] = await db.select().from(users).where(eq(users.email, email)).limit(1);
-      if (!userRow || !(await verifyPasswordAsync(password, userRow.passwordHash))) {
+      if (!userRow) {
+        await verifyPasswordAsync(password, DUMMY_PASSWORD_HASH);
+        queueAudit(null, 'LOGIN_FAILED', 'User', null, { email, reason: 'invalid_credentials' });
+        res.status(401).json({ error: 'Invalid email or password' });
+        return;
+      }
+
+      const validPassword = await verifyPasswordAsync(password, userRow.passwordHash);
+      if (!validPassword) {
+        queueAudit(userRow.id, 'LOGIN_FAILED', 'User', userRow.id, {
+          email,
+          reason: 'invalid_credentials',
+        });
         res.status(401).json({ error: 'Invalid email or password' });
         return;
       }
       if (!userRow.isActive) {
+        queueAudit(userRow.id, 'LOGIN_FAILED', 'User', userRow.id, {
+          email,
+          reason: 'account_deactivated',
+        });
         res.status(401).json({ error: 'This account has been deactivated by the Administrator' });
         return;
       }
 
       const authUser: AuthenticatedUser = {
         id: userRow.id,
-        uid: userRow.uid,
         fullName: userRow.fullName,
         email: userRow.email,
         role: userRow.role,
         companyId: userRow.companyId,
         isActive: userRow.isActive,
+        isSuperAdmin: userRow.isSuperAdmin,
+        tokenVersion: userRow.tokenVersion,
       };
       primeUserAuthCache(authUser);
 
-      const token = signSessionToken(userRow.id, userRow.role);
+      const token = signSessionToken(userRow.id, userRow.role, userRow.tokenVersion);
       setSessionCookie(req, res, token);
+      queueAudit(userRow.id, 'LOGIN_SUCCESS', 'User', userRow.id, {
+        email,
+        method: 'password',
+      });
       const context = await getUserContextPayload(authUser);
       res.json({ token, ...context });
     } catch (err) {
@@ -308,21 +446,29 @@ function createApp() {
     }
   });
 
-  app.post('/api/auth/firebase', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const token = signSessionToken(req.currentUser!.id, req.currentUser!.role);
-      setSessionCookie(req, res, token);
-      const context = await getUserContextPayload(req.currentUser!);
-      res.json({ token, ...context });
-    } catch (err) {
-      console.error('Firebase sync error:', err);
-      res.status(500).json({ error: 'Failed to synchronize account' });
-    }
-  });
-
   app.post('/api/auth/logout', (req, res) => {
     clearSessionCookie(req, res);
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/logout-all', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const userId = req.currentUser!.id;
+      await db
+        .update(users)
+        .set({
+          tokenVersion: sql`${users.tokenVersion} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, userId));
+      invalidateUserAuthCache(userId);
+      clearSessionCookie(req, res);
+      queueAudit(userId, 'LOGOUT_ALL_SESSIONS', 'User', userId);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Logout all sessions error:', err);
+      res.status(500).json({ error: 'Failed to revoke all sessions' });
+    }
   });
 
   app.get('/api/auth/me', async (req: AuthRequest, res) => {
@@ -363,6 +509,10 @@ function createApp() {
 
   app.put('/api/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
+      if (req.currentUser!.isSuperAdmin) {
+        res.status(403).json({ error: 'The super admin account is managed through environment settings.' });
+        return;
+      }
       const userId = req.currentUser!.id;
       const parsed = selfProfileUpdateSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -381,33 +531,51 @@ function createApp() {
         return;
       }
 
-      const updateValues: {
-        fullName: string;
-        email: string;
-        updatedAt: Date;
-        passwordHash?: string;
-        encryptedPassword?: string;
-      } = {
-        fullName: parsed.data.fullName,
-        email: normalizedEmail,
-        updatedAt: new Date(),
-      };
+      const passwordChanged = Boolean(parsed.data.password);
+      const passwordHash = parsed.data.password
+        ? await hashPasswordAsync(parsed.data.password)
+        : undefined;
 
-      if (parsed.data.password) {
-        updateValues.passwordHash = await hashPasswordAsync(parsed.data.password);
-        updateValues.encryptedPassword = encryptPasswordForAdmin(parsed.data.password);
-      }
-
-      await db.update(users).set(updateValues).where(eq(users.id, userId));
+      await db
+        .update(users)
+        .set({
+          fullName: parsed.data.fullName,
+          email: normalizedEmail,
+          updatedAt: new Date(),
+          ...(passwordHash
+            ? {
+                passwordHash,
+                tokenVersion: sql`${users.tokenVersion} + 1`,
+              }
+            : {}),
+        })
+        .where(eq(users.id, userId));
       invalidateUserAuthCache(userId);
 
       queueAudit(userId, 'PROFILE_UPDATED', 'User', userId, {
         email: normalizedEmail,
-        passwordChanged: Boolean(parsed.data.password),
+        passwordChanged,
       });
 
+      let newToken: string | undefined;
+      if (passwordChanged) {
+        const [fresh] = await db
+          .select({
+            id: users.id,
+            role: users.role,
+            tokenVersion: users.tokenVersion,
+          })
+          .from(users)
+          .where(eq(users.id, userId))
+          .limit(1);
+        if (fresh) {
+          newToken = signSessionToken(fresh.id, fresh.role, fresh.tokenVersion);
+          setSessionCookie(req, res, newToken);
+        }
+      }
+
       const context = await getUserContextPayload(userId);
-      res.json(context);
+      res.json({ ...context, ...(newToken ? { token: newToken } : {}) });
     } catch (err) {
       console.error('Update profile error:', err);
       res.status(500).json({ error: 'Failed to update profile' });
@@ -415,27 +583,75 @@ function createApp() {
   });
 
   // ── PROTECTED PRIVATE FILE STREAMING ─────────────────────────────────────────
-  app.get('/api/files/:bucket/:filename', requireAuth, (req: AuthRequest, res) => {
-    const bucket = String(req.params.bucket) as PrivateFileBucket;
-    const filename = String(req.params.filename);
+  app.get('/api/files/:bucket/:filename', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const bucket = String(req.params.bucket) as PrivateFileBucket;
+      const filename = String(req.params.filename);
 
-    if (bucket === 'docs' && req.currentUser!.role === 'AGENT') {
-      res.status(403).json({ error: 'Agents are not permitted to download raw compliance files' });
-      return;
+      if (!['face', 'full', 'docs', 'logos'].includes(bucket)) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+
+      if (bucket === 'docs' && req.currentUser!.role === 'AGENT') {
+        res.status(403).json({ error: 'Agents are not permitted to download raw compliance files' });
+        return;
+      }
+
+      const fullPath = resolvePrivateFilePath(bucket, filename);
+      if (!fullPath) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+
+      if (req.currentUser!.role === 'AGENT') {
+        const fileUrlPath = `/api/files/${bucket}/${filename}`;
+        if (bucket === 'face' || bucket === 'full') {
+          const matchedWorker = await db
+            .select({ id: workers.id })
+            .from(workers)
+            .where(
+              and(
+                eq(workers.status, 'PUBLISHED'),
+                bucket === 'face'
+                  ? eq(workers.facePhotoPath, fileUrlPath)
+                  : eq(workers.fullBodyPhotoPath, fileUrlPath)
+              )
+            )
+            .limit(1);
+          if (matchedWorker.length === 0) {
+            res.status(403).json({ error: 'Access denied: candidate photo is not published' });
+            return;
+          }
+        } else if (bucket === 'logos') {
+          if (!req.currentUser!.companyId) {
+            res.status(403).json({ error: 'Access denied' });
+            return;
+          }
+          const [comp] = await db
+            .select({ logoPath: companies.logoPath })
+            .from(companies)
+            .where(eq(companies.id, req.currentUser!.companyId))
+            .limit(1);
+          if (!comp || comp.logoPath !== fileUrlPath) {
+            res.status(403).json({ error: 'Access denied: logo belongs to another company' });
+            return;
+          }
+        }
+      }
+
+      if (!fs.existsSync(fullPath)) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(fullPath);
+    } catch (err) {
+      console.error('Private file stream error:', err);
+      res.status(500).json({ error: 'Failed to serve file' });
     }
-
-    const fullPath = resolvePrivateFilePath(bucket, filename);
-    if (!fullPath || !fs.existsSync(fullPath)) {
-      res.status(404).json({ error: 'File not found' });
-      return;
-    }
-
-    const isSeedFile = filename.startsWith('seed_');
-    res.setHeader(
-      'Cache-Control',
-      isSeedFile ? 'private, max-age=3600' : 'private, max-age=86400, immutable'
-    );
-    res.sendFile(fullPath);
   });
 
   // ── ADMIN ENDPOINTS ──────────────────────────────────────────────────────────
@@ -944,7 +1160,6 @@ function createApp() {
           companyId: users.companyId,
           isActive: users.isActive,
           createdAt: users.createdAt,
-          encryptedPassword: users.encryptedPassword,
           companyNameEn: companies.nameEn,
           companyNameAr: companies.nameAr,
         })
@@ -953,12 +1168,7 @@ function createApp() {
         .where(eq(users.role, 'AGENT'))
         .orderBy(desc(users.createdAt));
 
-      res.json(
-        rows.map(({ encryptedPassword, ...rest }) => ({
-          ...rest,
-          visiblePassword: decryptPasswordForAdmin(encryptedPassword),
-        }))
-      );
+      res.json(rows);
     } catch (err) {
       console.error('Fetch agents error:', err);
       res.status(500).json({ error: 'Failed to load agents' });
@@ -1001,10 +1211,10 @@ function createApp() {
         fullName: parsed.data.fullName,
         email: normalizedEmail,
         passwordHash,
-        encryptedPassword: encryptPasswordForAdmin(parsed.data.password),
         role: 'AGENT',
         companyId: company.id,
         isActive: true,
+        tokenVersion: 0,
       });
 
       const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1);
@@ -1024,7 +1234,6 @@ function createApp() {
         createdAt: created.createdAt,
         companyNameEn: company.nameEn,
         companyNameAr: company.nameAr,
-        visiblePassword: parsed.data.password,
       });
     } catch (err) {
       console.error('Create agent error:', err);
@@ -1042,18 +1251,12 @@ function createApp() {
           role: users.role,
           isActive: users.isActive,
           createdAt: users.createdAt,
-          encryptedPassword: users.encryptedPassword,
         })
         .from(users)
         .where(eq(users.role, 'EMPLOYEE'))
         .orderBy(desc(users.createdAt));
 
-      res.json(
-        rows.map(({ encryptedPassword, ...rest }) => ({
-          ...rest,
-          visiblePassword: decryptPasswordForAdmin(encryptedPassword),
-        }))
-      );
+      res.json(rows);
     } catch (err) {
       console.error('Fetch employees error:', err);
       res.status(500).json({ error: 'Failed to load employees' });
@@ -1086,10 +1289,10 @@ function createApp() {
         fullName: parsed.data.fullName,
         email: normalizedEmail,
         passwordHash,
-        encryptedPassword: encryptPasswordForAdmin(parsed.data.password),
         role: 'EMPLOYEE',
         companyId: null,
         isActive: true,
+        tokenVersion: 0,
       });
 
       const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1);
@@ -1105,7 +1308,6 @@ function createApp() {
         role: created.role,
         isActive: created.isActive,
         createdAt: created.createdAt,
-        visiblePassword: parsed.data.password,
       });
     } catch (err) {
       console.error('Create employee error:', err);
@@ -1113,12 +1315,270 @@ function createApp() {
     }
   });
 
+  // ── SUPER ADMIN ONLY: MANAGE ADMIN ACCOUNTS ──────────────────────────────────
+  app.get(
+    '/api/admin/admins',
+    requireAuth,
+    requireRole('ADMIN'),
+    requireSuperAdmin(),
+    async (_req, res) => {
+      try {
+        const rows = await db
+          .select({
+            id: users.id,
+            fullName: users.fullName,
+            email: users.email,
+            isActive: users.isActive,
+            isSuperAdmin: users.isSuperAdmin,
+            createdAt: users.createdAt,
+          })
+          .from(users)
+          .where(eq(users.role, 'ADMIN'))
+          .orderBy(desc(users.isSuperAdmin), desc(users.createdAt));
+
+        res.json(rows);
+      } catch (err) {
+        console.error('Fetch admins error:', err);
+        res.status(500).json({ error: 'Failed to load admin accounts' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/admins',
+    requireAuth,
+    requireRole('ADMIN'),
+    requireSuperAdmin(),
+    async (req: AuthRequest, res) => {
+      try {
+        const parsed = createAdminSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid admin data' });
+          return;
+        }
+
+        const normalizedEmail = parsed.data.email.toLowerCase();
+        const existing = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.email, normalizedEmail))
+          .limit(1);
+        if (existing.length > 0) {
+          res.status(409).json({ error: 'An account with this email already exists' });
+          return;
+        }
+
+        const id = `usr_${crypto.randomUUID().slice(0, 10)}`;
+        const passwordHash = await hashPasswordAsync(parsed.data.password);
+        await db.insert(users).values({
+          id,
+          fullName: parsed.data.fullName,
+          email: normalizedEmail,
+          passwordHash,
+          role: 'ADMIN',
+          companyId: null,
+          isActive: true,
+          isSuperAdmin: false,
+          tokenVersion: 0,
+        });
+
+        const [created] = await db
+          .select({
+            id: users.id,
+            fullName: users.fullName,
+            email: users.email,
+            isActive: users.isActive,
+            isSuperAdmin: users.isSuperAdmin,
+            createdAt: users.createdAt,
+          })
+          .from(users)
+          .where(eq(users.id, id))
+          .limit(1);
+
+        queueAudit(req.currentUser!.id, 'ADMIN_CREATED', 'User', id, {
+          email: normalizedEmail,
+        });
+
+        res.status(201).json(created);
+      } catch (err) {
+        console.error('Create admin error:', err);
+        res.status(500).json({ error: 'Failed to create admin account' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/admins/:id/reset-password',
+    requireAuth,
+    requireRole('ADMIN'),
+    requireSuperAdmin(),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = String(req.params.id);
+        const [existing] = await db
+          .select({
+            id: users.id,
+            fullName: users.fullName,
+            email: users.email,
+            role: users.role,
+            isSuperAdmin: users.isSuperAdmin,
+          })
+          .from(users)
+          .where(eq(users.id, id))
+          .limit(1);
+        if (!existing || existing.role !== 'ADMIN') {
+          res.status(404).json({ error: 'Admin account not found' });
+          return;
+        }
+        if (existing.isSuperAdmin || existing.id === req.currentUser!.id) {
+          res.status(403).json({
+            error: 'The super admin account is managed through environment settings.',
+          });
+          return;
+        }
+
+        const temporaryPassword = generateTemporaryPassword(16);
+        const passwordHash = await hashPasswordAsync(temporaryPassword);
+
+        await db
+          .update(users)
+          .set({
+            passwordHash,
+            tokenVersion: sql`${users.tokenVersion} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, id));
+        invalidateUserAuthCache(id);
+
+        queueAudit(req.currentUser!.id, 'ADMIN_PASSWORD_RESET', 'User', id, {
+          email: existing.email,
+        });
+
+        res.json({
+          id: existing.id,
+          fullName: existing.fullName,
+          email: existing.email,
+          temporaryPassword,
+        });
+      } catch (err) {
+        console.error('Reset admin password error:', err);
+        res.status(500).json({ error: 'Failed to reset admin password' });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/admin/admins/:id/toggle',
+    requireAuth,
+    requireRole('ADMIN'),
+    requireSuperAdmin(),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = String(req.params.id);
+        const [existing] = await db
+          .select({
+            id: users.id,
+            email: users.email,
+            role: users.role,
+            isActive: users.isActive,
+            isSuperAdmin: users.isSuperAdmin,
+          })
+          .from(users)
+          .where(eq(users.id, id))
+          .limit(1);
+        if (!existing || existing.role !== 'ADMIN') {
+          res.status(404).json({ error: 'Admin account not found' });
+          return;
+        }
+        if (existing.isSuperAdmin || existing.id === req.currentUser!.id) {
+          res.status(403).json({
+            error: 'The super admin account is managed through environment settings.',
+          });
+          return;
+        }
+
+        const nextActive = !existing.isActive;
+        await db
+          .update(users)
+          .set({
+            isActive: nextActive,
+            tokenVersion: sql`${users.tokenVersion} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, id));
+        invalidateUserAuthCache(id);
+
+        queueAudit(req.currentUser!.id, 'ADMIN_STATUS_TOGGLED', 'User', id, {
+          email: existing.email,
+          isActive: nextActive,
+        });
+
+        res.json({ id: existing.id, isActive: nextActive });
+      } catch (err) {
+        console.error('Toggle admin error:', err);
+        res.status(500).json({ error: 'Failed to update admin status' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/admins/:id',
+    requireAuth,
+    requireRole('ADMIN'),
+    requireSuperAdmin(),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = String(req.params.id);
+        const [existing] = await db
+          .select({
+            id: users.id,
+            fullName: users.fullName,
+            email: users.email,
+            role: users.role,
+            isSuperAdmin: users.isSuperAdmin,
+          })
+          .from(users)
+          .where(eq(users.id, id))
+          .limit(1);
+        if (!existing || existing.role !== 'ADMIN') {
+          res.status(404).json({ error: 'Admin account not found' });
+          return;
+        }
+        if (existing.isSuperAdmin || existing.id === req.currentUser!.id) {
+          res.status(403).json({
+            error: 'The super admin account is managed through environment settings.',
+          });
+          return;
+        }
+
+        await deleteUserSafely(id, req.currentUser!.id);
+        queueAudit(req.currentUser!.id, 'ADMIN_DELETED', 'User', id, {
+          fullName: existing.fullName,
+          email: existing.email,
+        });
+        res.json({ ok: true, id });
+      } catch (err) {
+        console.error('Delete admin error:', err);
+        res.status(500).json({ error: 'Failed to delete admin account' });
+      }
+    }
+  );
+
   app.put('/api/admin/users/:id', requireAuth, requireRole('ADMIN'), async (req: AuthRequest, res) => {
     try {
       const id = String(req.params.id);
       const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
       if (!existing) {
         res.status(404).json({ error: 'User account not found' });
+        return;
+      }
+      if (existing.role === 'ADMIN') {
+        res.status(403).json({
+          error:
+            existing.isSuperAdmin && req.currentUser!.isSuperAdmin
+              ? 'The super admin account is managed through environment settings.'
+              : 'Only the super admin can manage admin accounts',
+        });
         return;
       }
 
@@ -1163,32 +1623,31 @@ function createApp() {
         companyNameAr = comp.nameAr;
       }
 
-      const updateValues: {
-        fullName: string;
-        email: string;
-        companyId: string | null;
-        updatedAt: Date;
-        passwordHash?: string;
-        encryptedPassword?: string;
-      } = {
-        fullName: parsed.data.fullName,
-        email: normalizedEmail,
-        companyId: nextCompanyId,
-        updatedAt: new Date(),
-      };
+      const passwordChanged = Boolean(parsed.data.password);
+      const companyChanged = nextCompanyId !== existing.companyId;
+      const shouldRevokeTokens = passwordChanged || companyChanged;
+      const passwordHash = parsed.data.password
+        ? await hashPasswordAsync(parsed.data.password)
+        : undefined;
 
-      if (parsed.data.password) {
-        updateValues.passwordHash = await hashPasswordAsync(parsed.data.password);
-        updateValues.encryptedPassword = encryptPasswordForAdmin(parsed.data.password);
-      }
-
-      await db.update(users).set(updateValues).where(eq(users.id, id));
+      await db
+        .update(users)
+        .set({
+          fullName: parsed.data.fullName,
+          email: normalizedEmail,
+          companyId: nextCompanyId,
+          updatedAt: new Date(),
+          ...(passwordHash ? { passwordHash } : {}),
+          ...(shouldRevokeTokens ? { tokenVersion: sql`${users.tokenVersion} + 1` } : {}),
+        })
+        .where(eq(users.id, id));
       invalidateUserAuthCache(id);
       const [updated] = await db.select().from(users).where(eq(users.id, id)).limit(1);
 
       queueAudit(req.currentUser!.id, 'USER_UPDATED_BY_ADMIN', 'User', id, {
         email: normalizedEmail,
-        passwordChanged: Boolean(parsed.data.password),
+        passwordChanged,
+        companyChanged,
         role: existing.role,
       });
 
@@ -1202,7 +1661,6 @@ function createApp() {
         companyNameAr,
         isActive: updated.isActive,
         createdAt: updated.createdAt,
-        visiblePassword: decryptPasswordForAdmin(updated.encryptedPassword),
       });
     } catch (err) {
       console.error('Admin update user error:', err);
@@ -1210,16 +1668,78 @@ function createApp() {
     }
   });
 
+  app.post(
+    '/api/admin/users/:id/reset-password',
+    requireAuth,
+    requireRole('ADMIN'),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = String(req.params.id);
+        const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+        if (!existing) {
+          res.status(404).json({ error: 'User account not found' });
+          return;
+        }
+        if (existing.role === 'ADMIN') {
+          res.status(403).json({
+            error:
+              existing.isSuperAdmin && req.currentUser!.isSuperAdmin
+                ? 'The super admin account is managed through environment settings.'
+                : 'Only the super admin can manage admin accounts',
+          });
+          return;
+        }
+
+        const temporaryPassword = generateTemporaryPassword(16);
+        const passwordHash = await hashPasswordAsync(temporaryPassword);
+
+        await db
+          .update(users)
+          .set({
+            passwordHash,
+            tokenVersion: sql`${users.tokenVersion} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, id));
+        invalidateUserAuthCache(id);
+
+        queueAudit(req.currentUser!.id, 'PASSWORD_RESET_BY_ADMIN', 'User', id, {
+          email: existing.email,
+          role: existing.role,
+        });
+
+        res.json({
+          id: existing.id,
+          fullName: existing.fullName,
+          email: existing.email,
+          temporaryPassword,
+        });
+      } catch (err) {
+        console.error('Admin reset password error:', err);
+        res.status(500).json({ error: 'Failed to reset user password' });
+      }
+    }
+  );
+
   app.delete('/api/admin/users/:id', requireAuth, requireRole('ADMIN'), async (req: AuthRequest, res) => {
     try {
       const id = String(req.params.id);
-      if (id === req.currentUser!.id) {
-        res.status(400).json({ error: 'You cannot delete your own active Admin account' });
-        return;
-      }
       const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
       if (!existing) {
         res.status(404).json({ error: 'User account not found' });
+        return;
+      }
+      if (existing.role === 'ADMIN') {
+        res.status(403).json({
+          error:
+            existing.isSuperAdmin && req.currentUser!.isSuperAdmin
+              ? 'The super admin account is managed through environment settings.'
+              : 'Only the super admin can manage admin accounts',
+        });
+        return;
+      }
+      if (id === req.currentUser!.id) {
+        res.status(400).json({ error: 'You cannot delete your own active account' });
         return;
       }
       await deleteUserSafely(id, req.currentUser!.id);
@@ -1238,19 +1758,32 @@ function createApp() {
   app.patch('/api/admin/users/:id/toggle', requireAuth, requireRole('ADMIN'), async (req: AuthRequest, res) => {
     try {
       const id = String(req.params.id);
-      if (id === req.currentUser!.id) {
-        res.status(400).json({ error: 'You cannot deactivate your own active Admin account' });
-        return;
-      }
       const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
       if (!existing) {
         res.status(404).json({ error: 'User not found' });
         return;
       }
+      if (existing.role === 'ADMIN') {
+        res.status(403).json({
+          error:
+            existing.isSuperAdmin && req.currentUser!.isSuperAdmin
+              ? 'The super admin account is managed through environment settings.'
+              : 'Only the super admin can manage admin accounts',
+        });
+        return;
+      }
+      if (id === req.currentUser!.id) {
+        res.status(400).json({ error: 'You cannot deactivate your own active account' });
+        return;
+      }
       const nextActive = !existing.isActive;
       await db
         .update(users)
-        .set({ isActive: nextActive, updatedAt: new Date() })
+        .set({
+          isActive: nextActive,
+          tokenVersion: sql`${users.tokenVersion} + 1`,
+          updatedAt: new Date(),
+        })
         .where(eq(users.id, id));
       invalidateUserAuthCache(id);
       queueAudit(req.currentUser!.id, 'USER_STATUS_TOGGLED', 'User', id, {
@@ -1397,7 +1930,12 @@ function createApp() {
           db
             .select({ createdAt: auditLogs.createdAt })
             .from(auditLogs)
-            .where(and(eq(auditLogs.actorId, userId), eq(auditLogs.action, 'USER_LOGIN')))
+            .where(
+              and(
+                eq(auditLogs.actorId, userId),
+                inArray(auditLogs.action, ['LOGIN_SUCCESS', 'USER_LOGIN'])
+              )
+            )
             .orderBy(desc(auditLogs.createdAt))
             .limit(2),
         ]);
@@ -2812,9 +3350,9 @@ function createApp() {
         const agentId = req.currentUser!.id;
         const gateway = getCentralGatewayStatus();
         if (!gateway.configured) {
-          res.status(500).json({
+          res.status(503).json({
             error:
-              'Central WhatsApp gateway is not configured. Set WHATSAPP_GATEWAY_URL, WHATSAPP_GATEWAY_API_KEY, and WHATSAPP_CENTRAL_INSTANCE in .env.',
+              'Central automated WhatsApp gateway is not connected yet. Use Direct WhatsApp Share to download the CV and open WhatsApp.',
           });
           return;
         }
@@ -3007,12 +3545,36 @@ async function startStandaloneServer() {
     isCompiledBundle;
 
   if (!serveStatic) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    let viteMiddleware: express.RequestHandler | null = null;
+    let viteInitError: unknown = null;
+    const viteReady = import('vite')
+      .then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: { middlewareMode: true },
+          appType: 'spa',
+        })
+      )
+      .then((vite) => {
+        viteMiddleware = vite.middlewares;
+        return vite.middlewares;
+      })
+      .catch((err) => {
+        viteInitError = err;
+        console.error('Failed to initialize Vite dev middleware:', err);
+        throw err;
+      });
+
+    app.use((req, res, next) => {
+      if (viteMiddleware) {
+        viteMiddleware(req, res, next);
+        return;
+      }
+      if (viteInitError) {
+        next(viteInitError);
+        return;
+      }
+      viteReady.then((middlewares) => middlewares(req, res, next)).catch(next);
     });
-    app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     const assetsDir = path.join(distDir, 'assets');

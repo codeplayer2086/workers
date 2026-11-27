@@ -18,6 +18,9 @@ const AdminAgentsPage = lazy(() =>
 const AdminEmployeesPage = lazy(() =>
   import('./pages/admin/AdminEmployeesPage').then((m) => ({ default: m.AdminEmployeesPage }))
 );
+const AdminAdminsPage = lazy(() =>
+  import('./pages/admin/AdminAdminsPage').then((m) => ({ default: m.AdminAdminsPage }))
+);
 const AdminLogsPage = lazy(() =>
   import('./pages/admin/AdminLogsPage').then((m) => ({ default: m.AdminLogsPage }))
 );
@@ -46,6 +49,9 @@ const AgentCandidateDetailPage = lazy(() =>
 );
 const AgentCustomersPage = lazy(() =>
   import('./pages/agent/AgentCustomersPage').then((m) => ({ default: m.AgentCustomersPage }))
+);
+const AgentSendCvPage = lazy(() =>
+  import('./pages/agent/AgentSendCvPage').then((m) => ({ default: m.AgentSendCvPage }))
 );
 const ProfilePage = lazy(() =>
   import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
@@ -94,6 +100,21 @@ function RequireRole({
   return children;
 }
 
+function RequireSuperAdmin({ children }: { children: React.ReactElement }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+        Verifying session...
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role !== 'ADMIN') return <Navigate to="/" replace />;
+  if (!user.isSuperAdmin) return <Navigate to="/admin" replace />;
+  return children;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -134,6 +155,14 @@ export default function App() {
               <RequireRole roles={['ADMIN']}>
                 <AdminEmployeesPage />
               </RequireRole>
+            }
+          />
+          <Route
+            path="/admin/admins"
+            element={
+              <RequireSuperAdmin>
+                <AdminAdminsPage />
+              </RequireSuperAdmin>
             }
           />
           <Route
@@ -201,6 +230,14 @@ export default function App() {
             element={
               <RequireRole roles={['AGENT', 'ADMIN', 'EMPLOYEE']}>
                 <AgentCandidateDetailPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="/agent/send-cv"
+            element={
+              <RequireRole roles={['AGENT']}>
+                <AgentSendCvPage />
               </RequireRole>
             }
           />

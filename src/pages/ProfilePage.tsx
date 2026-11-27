@@ -11,10 +11,11 @@ import {
 } from 'lucide-react';
 import { DashboardShell } from '../components/layout/DashboardShell';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch } from '../lib/api';
+import { apiFetch, setAuthToken } from '../lib/api';
+import { getPasswordPolicyError, MIN_PASSWORD_LENGTH } from '../lib/validation';
 
 export function ProfilePage() {
-  const { user, company, refreshSession } = useAuth();
+  const { user, company, refreshSession, logoutAll } = useAuth();
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
@@ -38,7 +39,9 @@ export function ProfilePage() {
 
   const roleDisplay =
     user.role === 'ADMIN'
-      ? 'System Administrator'
+      ? user.isSuperAdmin
+        ? 'Super Administrator'
+        : 'System Administrator'
       : user.role === 'EMPLOYEE'
         ? 'Dhaka Operations Staff'
         : 'International Partner Agent';
@@ -70,8 +73,12 @@ export function ProfilePage() {
     setError(null);
     setFeedback(null);
 
-    if (newPassword.length < 6) {
-      setError('New password must be at least 6 characters.');
+    const policyError = getPasswordPolicyError(newPassword, {
+      email: email.trim() || user.email,
+      fullName: fullName.trim() || user.fullName,
+    });
+    if (policyError) {
+      setError(policyError);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -81,7 +88,7 @@ export function ProfilePage() {
 
     setSavingPassword(true);
     try {
-      await apiFetch('/api/profile', {
+      const updated = await apiFetch<{ token?: string }>('/api/profile', {
         method: 'PUT',
         body: JSON.stringify({
           fullName: fullName.trim(),
@@ -89,10 +96,13 @@ export function ProfilePage() {
           password: newPassword,
         }),
       });
+      if (updated?.token) {
+        setAuthToken(updated.token);
+      }
       await refreshSession();
       setNewPassword('');
       setConfirmPassword('');
-      setFeedback('Your password has been updated. Use your new password on future sign-ins.');
+      setFeedback('Your password has been updated. All older sessions have been signed out.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update password');
     } finally {
@@ -109,6 +119,11 @@ export function ProfilePage() {
   return (
     <DashboardShell title="My Account Profile" breadcrumb="Account / Profile">
       <div className="space-y-6">
+        {user.isSuperAdmin && (
+          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+            The super admin account is managed through environment settings and cannot be modified here.
+          </div>
+        )}
         {error && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}
@@ -206,9 +221,10 @@ export function ProfilePage() {
                   type="text"
                   required
                   minLength={2}
+                  disabled={user.isSuperAdmin}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
                 />
               </div>
 
@@ -220,9 +236,10 @@ export function ProfilePage() {
                   id="profile-email"
                   type="email"
                   required
+                  disabled={user.isSuperAdmin}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
                 />
               </div>
             </div>
@@ -230,7 +247,7 @@ export function ProfilePage() {
             <div className="mt-6 flex justify-end">
               <button
                 type="submit"
-                disabled={savingInfo}
+                disabled={savingInfo || user.isSuperAdmin}
                 className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
               >
                 {savingInfo ? 'Saving Changes...' : 'Save Name & Email'}
@@ -269,11 +286,12 @@ export function ProfilePage() {
                   id="profile-new-password"
                   type={showPasswords ? 'text' : 'password'}
                   required
-                  minLength={6}
+                  minLength={MIN_PASSWORD_LENGTH}
+                  disabled={user.isSuperAdmin}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  placeholder="Minimum 10 characters"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
                 />
               </div>
 
@@ -288,19 +306,27 @@ export function ProfilePage() {
                   id="profile-confirm-password"
                   type={showPasswords ? 'text' : 'password'}
                   required
-                  minLength={6}
+                  minLength={MIN_PASSWORD_LENGTH}
+                  disabled={user.isSuperAdmin}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter new password"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
                 />
               </div>
             </div>
 
-            <div className="mt-6 flex justify-end">
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => void logoutAll()}
+                className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                Sign out all sessions
+              </button>
               <button
                 type="submit"
-                disabled={savingPassword}
+                disabled={savingPassword || user.isSuperAdmin}
                 className="rounded-lg bg-sky-700 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50 whitespace-nowrap"
               >
                 {savingPassword ? 'Updating Password...' : 'Update Password'}

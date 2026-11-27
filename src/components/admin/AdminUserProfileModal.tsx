@@ -1,18 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
   Building2,
-  Check,
   CheckCircle2,
-  Copy,
   Eye,
   EyeOff,
-  KeyRound,
   Mail,
   ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { getPasswordPolicyError, MIN_PASSWORD_LENGTH } from '../../lib/validation';
 import type { Company } from '../../types/portal';
 
 export interface ManagedUserProfileTarget {
@@ -25,7 +23,6 @@ export interface ManagedUserProfileTarget {
   companyNameAr?: string | null;
   isActive: boolean;
   createdAt: string;
-  visiblePassword: string | null;
 }
 
 export function AdminUserProfileModal({
@@ -47,9 +44,7 @@ export function AdminUserProfileModal({
   const [email, setEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [companyId, setCompanyId] = useState('');
-  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
   const [showNewPwd, setShowNewPwd] = useState(false);
-  const [copiedPwd, setCopiedPwd] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -62,9 +57,7 @@ export function AdminUserProfileModal({
       setEmail(user.email);
       setNewPassword('');
       setCompanyId(user.companyId ?? '');
-      setShowCurrentPwd(false);
       setShowNewPwd(false);
-      setCopiedPwd(false);
       setConfirmDelete(false);
       setError(null);
       setFeedback(null);
@@ -75,9 +68,21 @@ export function AdminUserProfileModal({
 
   const handleSaveChanges = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setError(null);
     setFeedback(null);
+
+    if (newPassword.length > 0) {
+      const policyError = getPasswordPolicyError(newPassword, {
+        email: email.trim(),
+        fullName: fullName.trim(),
+      });
+      if (policyError) {
+        setError(policyError);
+        return;
+      }
+    }
+
+    setSaving(true);
     try {
       const updated = await apiFetch<ManagedUserProfileTarget>(`/api/admin/users/${user.id}`, {
         method: 'PUT',
@@ -90,7 +95,7 @@ export function AdminUserProfileModal({
       });
       onUpdated(updated);
       setNewPassword('');
-      setFeedback('Account credentials and profile saved.');
+      setFeedback('Account details updated.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update account');
     } finally {
@@ -122,17 +127,6 @@ export function AdminUserProfileModal({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete user');
       setDeleting(false);
-    }
-  };
-
-  const handleCopyPassword = async () => {
-    if (!user.visiblePassword) return;
-    try {
-      await navigator.clipboard.writeText(user.visiblePassword);
-      setCopiedPwd(true);
-      setTimeout(() => setCopiedPwd(false), 1800);
-    } catch {
-      // Ignore clipboard failure
     }
   };
 
@@ -179,7 +173,7 @@ export function AdminUserProfileModal({
             </div>
           )}
 
-          {/* Profile Snapshot & Current Password Vault */}
+          {/* Profile Snapshot */}
           <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
             <div>
               <p className="text-[11px] font-medium text-slate-500">Account Email</p>
@@ -207,7 +201,7 @@ export function AdminUserProfileModal({
             </div>
 
             {user.role === 'AGENT' && (
-              <div>
+              <div className="sm:col-span-2">
                 <p className="text-[11px] font-medium text-slate-500">Assigned Company</p>
                 <p className="mt-0.5 flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                   <Building2 className="h-3.5 w-3.5 text-slate-400" />
@@ -215,52 +209,6 @@ export function AdminUserProfileModal({
                 </p>
               </div>
             )}
-
-            <div className={user.role === 'EMPLOYEE' ? 'sm:col-span-2' : ''}>
-              <p className="text-[11px] font-medium text-slate-500">
-                Current Password (Admin Visibility)
-              </p>
-              <div className="mt-1 flex items-center gap-2">
-                <div className="flex flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
-                  <KeyRound className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-                  <span className="font-mono-tabular text-xs font-semibold text-slate-900">
-                    {user.visiblePassword
-                      ? showCurrentPwd
-                        ? user.visiblePassword
-                        : '••••••••••••'
-                      : 'Reset password below to sync visibility'}
-                  </span>
-                </div>
-                {user.visiblePassword && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setShowCurrentPwd((v) => !v)}
-                      aria-label={showCurrentPwd ? 'Hide password' : 'Reveal password'}
-                      className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100"
-                    >
-                      {showCurrentPwd ? (
-                        <EyeOff className="h-3.5 w-3.5" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopyPassword}
-                      aria-label="Copy password"
-                      className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100"
-                    >
-                      {copiedPwd ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
           </div>
 
           {/* Admin Edit Form */}
@@ -302,11 +250,11 @@ export function AdminUserProfileModal({
                 <div className="relative mt-1">
                   <input
                     type={showNewPwd ? 'text' : 'password'}
-                    minLength={6}
+                    minLength={MIN_PASSWORD_LENGTH}
                     autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Leave blank to keep existing"
+                    placeholder="Leave blank to keep (min 10 chars)"
                     className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-9 text-sm"
                   />
                   <button

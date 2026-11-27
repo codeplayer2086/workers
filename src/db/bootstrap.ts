@@ -36,14 +36,14 @@ const MYSQL_DDL_STATEMENTS: string[] = [
 
   `CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
-    uid VARCHAR(128) NULL UNIQUE,
     full_name VARCHAR(255) NOT NULL,
     email VARCHAR(255) NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    encrypted_password TEXT NULL,
     role ENUM('ADMIN', 'EMPLOYEE', 'AGENT') NOT NULL,
     company_id VARCHAR(64) NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_super_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    token_version INT NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX users_role_company_idx (role, company_id),
@@ -181,10 +181,56 @@ export async function ensureMySqlTablesExist(): Promise<void> {
   }
 
   // Upgrade pre-existing MySQL databases cleanly without requiring manual ALTER TABLE
-  const [colRows] = await pool.query("SHOW COLUMNS FROM users LIKE 'encrypted_password'");
-  if (Array.isArray(colRows) && colRows.length === 0) {
+  const [encColRows] = await pool.query("SHOW COLUMNS FROM users LIKE 'encrypted_password'");
+  if (Array.isArray(encColRows) && encColRows.length > 0) {
+    await pool.query('UPDATE users SET encrypted_password = NULL WHERE encrypted_password IS NOT NULL');
+    await pool.query('ALTER TABLE users DROP COLUMN encrypted_password');
+  }
+
+  const [tokenVerRows] = await pool.query("SHOW COLUMNS FROM users LIKE 'token_version'");
+  if (Array.isArray(tokenVerRows) && tokenVerRows.length === 0) {
     await pool.query(
-      'ALTER TABLE users ADD COLUMN encrypted_password TEXT NULL AFTER password_hash'
+      'ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 0 AFTER is_active'
     );
+  }
+
+  const [superAdminRows] = await pool.query("SHOW COLUMNS FROM users LIKE 'is_super_admin'");
+  if (Array.isArray(superAdminRows) && superAdminRows.length === 0) {
+    await pool.query(
+      'ALTER TABLE users ADD COLUMN is_super_admin BOOLEAN NOT NULL DEFAULT FALSE AFTER is_active'
+    );
+  }
+
+  try {
+    const [uidCols] = await pool.query(
+      `SELECT COLUMN_NAME
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'uid'`
+    );
+    if (Array.isArray(uidCols) && uidCols.length > 0) {
+      const [uidIndexes] = await pool.query(
+        `SELECT DISTINCT INDEX_NAME
+         FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'users'
+           AND COLUMN_NAME = 'uid'
+           AND INDEX_NAME <> 'PRIMARY'`
+      );
+      if (Array.isArray(uidIndexes)) {
+        for (const idxRow of uidIndexes as Array<{ INDEX_NAME?: string; index_name?: string }>) {
+          const indexName = idxRow.INDEX_NAME ?? idxRow.index_name;
+          if (indexName && /^[A-Za-z0-9_]+$/.test(indexName)) {
+            try {
+              await pool.query(`ALTER TABLE users DROP INDEX \`${indexName}\``);
+            } catch (idxErr) {
+              console.warn(`Guarded migration: could not drop index ${indexName} on users.uid:`, idxErr);
+            }
+          }
+        }
+      }
+      await pool.query('ALTER TABLE users DROP COLUMN uid');
+    }
+  } catch (err) {
+    console.warn('Guarded migration for users.uid failed (continuing startup):', err);
   }
 }

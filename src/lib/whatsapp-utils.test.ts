@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import {
   buildGatewayCheckUrl,
   buildGatewaySendMediaUrl,
+  buildMultiWorkerWhatsAppCaption,
   buildWhatsAppCvCaption,
+  buildWhatsAppDirectUrl,
   formatNormalizedPhoneDisplay,
   normalizeWhatsAppPhone,
+  parseSelectedWorkerIdsQuery,
   parseWhatsAppNumberCheckResponse,
   resolveWhatsAppGatewayConfig,
+  serializeWorkerIdsQuery,
   stripBase64DataUrl,
 } from './whatsapp-utils';
 
@@ -95,6 +99,56 @@ test('buildWhatsAppCvCaption appends clear agent and company signature without d
   assert.equal(reSigned, caption);
 });
 
+test('buildMultiWorkerWhatsAppCaption delegates single worker and lists multiple candidates cleanly', () => {
+  const single = buildMultiWorkerWhatsAppCaption({
+    agentName: 'Fahad',
+    companyName: 'Al-Jazira',
+    workers: [{ workerCode: 'WKR-2026-0001', workerName: 'Amina Begum' }],
+    language: 'EN',
+  });
+  assert.ok(single.includes('WKR-2026-0001'));
+  assert.ok(single.includes('Sent on behalf of Fahad — Al-Jazira'));
+
+  const multiEn = buildMultiWorkerWhatsAppCaption({
+    agentName: 'Fahad',
+    companyName: 'Al-Jazira',
+    workers: [
+      { workerCode: 'WKR-2026-0001', workerName: 'Amina Begum' },
+      { workerCode: 'WKR-2026-0002', workerName: 'Fatima Khatun' },
+    ],
+    language: 'EN',
+  });
+  assert.ok(multiEn.includes('(2 candidates)'));
+  assert.ok(multiEn.includes('• Amina Begum (WKR-2026-0001)'));
+  assert.ok(multiEn.includes('• Fatima Khatun (WKR-2026-0002)'));
+  assert.ok(multiEn.includes('Sent on behalf of Fahad — Al-Jazira'));
+
+  const multiAr = buildMultiWorkerWhatsAppCaption({
+    customCaption: 'نرشح لكم السير الذاتية التالية:',
+    agentName: 'فهد',
+    companyName: 'الجزيرة',
+    workers: [
+      { workerCode: 'WKR-2026-0001', workerName: 'أمينة بيغوم' },
+      { workerCode: 'WKR-2026-0002', workerName: 'فاطمة خاتون' },
+    ],
+    language: 'AR',
+  });
+  assert.ok(multiAr.startsWith('نرشح لكم السير الذاتية التالية:'));
+  assert.ok(multiAr.includes('• أمينة بيغوم (WKR-2026-0001)'));
+  assert.ok(multiAr.includes('Sent on behalf of فهد — الجزيرة'));
+});
+
+test('serializeWorkerIdsQuery and parseSelectedWorkerIdsQuery deduplicate and preserve order', () => {
+  const encoded = serializeWorkerIdsQuery(['wrk_1', ' wrk_2 ', 'wrk_1', '', 'wrk_3']);
+  assert.equal(encoded, 'wrk_1,wrk_2,wrk_3');
+  assert.deepEqual(parseSelectedWorkerIdsQuery('wrk_1, wrk_2 ,wrk_1,,wrk_3'), [
+    'wrk_1',
+    'wrk_2',
+    'wrk_3',
+  ]);
+  assert.deepEqual(parseSelectedWorkerIdsQuery(null), []);
+});
+
 test('stripBase64DataUrl strips data URI prefix and picks correct mediatype', () => {
   const pdf = stripBase64DataUrl('data:application/pdf;base64,JVBERi0xLjQ=', 'PDF');
   assert.equal(pdf.base64, 'JVBERi0xLjQ=');
@@ -105,4 +159,13 @@ test('stripBase64DataUrl strips data URI prefix and picks correct mediatype', ()
   assert.equal(png.base64, 'iVBORw0KGgo=');
   assert.equal(png.mediatype, 'image');
   assert.equal(png.mimetype, 'image/png');
+});
+
+test('buildWhatsAppDirectUrl builds valid wa.me URL with encoded greeting', () => {
+  assert.equal(
+    buildWhatsAppDirectUrl('+966 501234567', 'Hello family'),
+    'https://wa.me/966501234567?text=Hello%20family'
+  );
+  assert.equal(buildWhatsAppDirectUrl('8801410300959'), 'https://wa.me/8801410300959');
+  assert.throws(() => buildWhatsAppDirectUrl('---'), /Phone number is required/);
 });

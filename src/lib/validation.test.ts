@@ -7,6 +7,7 @@ import {
   canUserManageCompaniesAndAgents,
   canUserViewWorker,
   companyCreateSchema,
+  createAdminSchema,
   createAgentCustomerSchema,
   createAgentSchema,
   selfProfileUpdateSchema,
@@ -125,10 +126,10 @@ test('companyCreateSchema allows empty Arabic name for automatic translation', (
   }
 });
 
-test('adminUpdateUserSchema and selfProfileUpdateSchema handle optional passwords cleanly', () => {
+test('adminUpdateUserSchema and selfProfileUpdateSchema enforce password policy', () => {
   const keepPwd = selfProfileUpdateSchema.safeParse({
     fullName: 'Farhana Rahman',
-    email: 'farhana@dhakarecruit.com',
+    email: 'farhana@agency.example',
     password: '',
   });
   assert.equal(keepPwd.success, true);
@@ -139,9 +140,24 @@ test('adminUpdateUserSchema and selfProfileUpdateSchema handle optional password
   const shortPwd = adminUpdateUserSchema.safeParse({
     fullName: 'Fahad',
     email: 'fahad@aljazira.sa',
-    password: '123',
+    password: '123456789',
   });
   assert.equal(shortPwd.success, false);
+
+  const emailMatchPwd = selfProfileUpdateSchema.safeParse({
+    fullName: 'Fahad Al-Harbi',
+    email: 'fahad@aljazira.sa',
+    password: 'fahad@aljazira.sa',
+  });
+  assert.equal(emailMatchPwd.success, false);
+
+  const nameMatchPwd = createAgentSchema.safeParse({
+    companyId: 'comp_1',
+    fullName: 'Fahad Al-Harbi',
+    email: 'fahad@aljazira.sa',
+    password: 'fahad al-harbi',
+  });
+  assert.equal(nameMatchPwd.success, false);
 
   const validAdminUpdate = adminUpdateUserSchema.safeParse({
     fullName: 'Fahad Updated',
@@ -150,6 +166,18 @@ test('adminUpdateUserSchema and selfProfileUpdateSchema handle optional password
     companyId: 'comp_aljazira',
   });
   assert.equal(validAdminUpdate.success, true);
+
+  const invalidAdminCreate = createAdminSchema.safeParse({
+    fullName: 'Ops Admin',
+    email: 'ops@agency.sa',
+    password: 'short',
+  });
+  assert.equal(invalidAdminCreate.success, false);
+
+  const validAdminCreate = createAdminSchema.safeParse({
+    fullName: 'Ops Admin',
+    email: 'ops@agency.sa',
+    password: 'StrongAdminPassword!1',
+  });
+  assert.equal(validAdminCreate.success, true);
 });
-
-

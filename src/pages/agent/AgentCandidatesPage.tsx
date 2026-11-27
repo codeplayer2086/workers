@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Download, Eye, LayoutGrid, List, MessageCircle, Search, Users } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Download, Eye, LayoutGrid, List, MessageCircle, Search, Send, Users, X } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { PrivateImage } from '../../components/common/PrivateImage';
 import { SendCvWhatsAppModal } from '../../components/cv/SendCvWhatsAppModal';
 import { apiFetch } from '../../lib/api';
 import { EDUCATION_LEVELS, OCCUPATIONS, SKILL_LABELS } from '../../lib/cv-dictionary';
+import { serializeWorkerIdsQuery } from '../../lib/whatsapp-utils';
 import type { WorkerDetail, WorkerSummary } from '../../types/portal';
 
 export function AgentCandidatesPage() {
@@ -28,6 +29,7 @@ type Candidate = WorkerSummary & {
 };
 
 export function AgentCandidateCatalog() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const appliedFilters = searchParams.toString();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -35,9 +37,31 @@ export function AgentCandidateCatalog() {
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [limit, setLimit] = useState(12);
+  const [selectedWorkerIds, setSelectedWorkerIds] = useState<string[]>([]);
   const [whatsAppWorker, setWhatsAppWorker] = useState<WorkerDetail | null>(null);
   const [loadingWhatsAppId, setLoadingWhatsAppId] = useState<string | null>(null);
   const [whatsAppError, setWhatsAppError] = useState<string | null>(null);
+
+  const toggleWorkerSelection = (candidateId: string) => {
+    setSelectedWorkerIds((prev) =>
+      prev.includes(candidateId)
+        ? prev.filter((id) => id !== candidateId)
+        : [...prev, candidateId]
+    );
+  };
+
+  const selectedCandidates = useMemo(() => {
+    const byId = new Map(candidates.map((c) => [c.id, c]));
+    return selectedWorkerIds
+      .map((id) => byId.get(id))
+      .filter((c): c is Candidate => Boolean(c));
+  }, [candidates, selectedWorkerIds]);
+
+  const handleLaunchBatchSendCv = () => {
+    if (selectedWorkerIds.length === 0) return;
+    const query = serializeWorkerIdsQuery(selectedWorkerIds);
+    navigate(`/agent/send-cv?workers=${encodeURIComponent(query)}`);
+  };
 
   const openWhatsAppForCandidate = async (candidateId: string) => {
     setLoadingWhatsAppId(candidateId);
@@ -87,8 +111,8 @@ export function AgentCandidateCatalog() {
           }}
           className="portal-panel space-y-3 p-3"
         >
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
-            <div className="relative">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
+            <div className="relative col-span-2">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -244,10 +268,16 @@ export function AgentCandidateCatalog() {
           </div>
         ) : (
           <div className={viewMode === 'grid' ? 'grid gap-3 md:grid-cols-2 xl:grid-cols-3' : 'grid gap-2'}>
-            {candidates.slice(0, limit).map((c) => (
+            {candidates.slice(0, limit).map((c) => {
+              const isSelected = selectedWorkerIds.includes(c.id);
+              return (
               <article
                 key={c.id}
-                className={'portal-panel flex flex-col justify-between ' + (viewMode === 'list' ? 'sm:flex-row sm:items-center' : '')}
+                className={
+                  'portal-panel flex flex-col justify-between transition-colors ' +
+                  (viewMode === 'list' ? 'sm:flex-row sm:items-center ' : '') +
+                  (isSelected ? 'border-sky-600 ring-1 ring-sky-500/30 bg-sky-50/25' : '')
+                }
               >
                 <div className="p-3">
                   <div className="flex items-start gap-4">
@@ -269,9 +299,23 @@ export function AgentCandidateCatalog() {
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <p className="font-mono-tabular text-xs font-semibold text-sky-700">
-                        {c.workerCode}
-                      </p>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-mono-tabular text-xs font-semibold text-sky-700">
+                          {c.workerCode}
+                        </p>
+                        <label
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleWorkerSelection(c.id)}
+                            aria-label={`Select ${c.fullNameEn} (${c.workerCode}) for Send CV`}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-sky-700"
+                          />
+                          <span>Select</span>
+                        </label>
+                      </div>
                       <h3 className="mt-0.5 break-words font-display text-base font-bold text-slate-900">
                         {c.fullNameEn}
                       </h3>
@@ -303,26 +347,82 @@ export function AgentCandidateCatalog() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                  <Link to={'/agent/candidates/' + c.id} className="portal-action"><Eye size={15} aria-hidden="true" /> View Profile</Link>
-                  <Link to={'/agent/candidates/' + c.id + '?view=cv'} className="portal-action portal-action-primary"><Download size={15} aria-hidden="true" /> Open CV</Link>
+                  <Link to={'/agent/candidates/' + c.id} className="portal-action whitespace-nowrap shrink-0"><Eye size={15} aria-hidden="true" /> View Profile</Link>
+                  <Link to={'/agent/candidates/' + c.id + '?view=cv'} className="portal-action portal-action-primary whitespace-nowrap shrink-0"><Download size={15} aria-hidden="true" /> Open CV</Link>
                   <button
                     type="button"
                     aria-busy={loadingWhatsAppId === c.id}
                     disabled={loadingWhatsAppId === c.id}
                     onClick={() => openWhatsAppForCandidate(c.id)}
                     aria-label={`Send ${c.fullNameEn} CV via WhatsApp`}
-                    className="inline-flex size-9 items-center justify-center rounded-full bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className="inline-flex size-9 items-center justify-center rounded-full bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 shrink-0"
                   >
                     <MessageCircle className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
         {!loading && !error && limit < candidates.length && (
           <div className="text-center">
             <button type="button" className="portal-action" onClick={() => setLimit((value) => value + 12)}>Show more workers</button>
+          </div>
+        )}
+
+        {selectedWorkerIds.length > 0 && (
+          <div
+            role="region"
+            aria-label="Selected workers batch actions"
+            className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-white shadow-lg"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="font-mono-tabular text-xs font-bold text-white whitespace-nowrap">
+                {selectedWorkerIds.length}{' '}
+                {selectedWorkerIds.length === 1 ? 'worker' : 'workers'} selected
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedCandidates.slice(0, 4).map((c) => (
+                  <span
+                    key={c.id}
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-100"
+                  >
+                    <span>{c.workerCode}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleWorkerSelection(c.id)}
+                      aria-label={`Remove ${c.workerCode} from selection`}
+                      className="rounded text-slate-400 hover:text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+                {selectedCandidates.length > 4 && (
+                  <span className="font-mono-tabular text-[11px] text-slate-300">
+                    +{selectedCandidates.length - 4} more
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedWorkerIds([])}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={handleLaunchBatchSendCv}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>Send CV to Clients</span>
+              </button>
+            </div>
           </div>
         )}
       </div>

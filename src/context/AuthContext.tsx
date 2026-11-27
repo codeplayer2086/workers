@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import { apiFetch, clearApiCache, setAuthToken } from '../lib/api';
 import type { Company, CompanyCvTemplate, PortalUser } from '../types/portal';
 
@@ -15,8 +15,8 @@ interface AuthContextValue {
   template: CompanyCvTemplate | null;
   loading: boolean;
   loginWithCredentials: (email: string, password: string) => Promise<PortalUser>;
-  loginWithGoogle: () => Promise<PortalUser>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
   refreshSession: () => Promise<void>;
 }
 
@@ -27,7 +27,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [company, setCompany] = useState<Company | null>(null);
   const [template, setTemplate] = useState<CompanyCvTemplate | null>(null);
   const [loading, setLoading] = useState(true);
-  const usedFirebaseAuthRef = useRef(false);
 
   const refreshSession = async () => {
     try {
@@ -63,46 +62,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return data.user;
   };
 
-  const loginWithGoogle = async (): Promise<PortalUser> => {
-    clearApiCache();
-    const [{ signInWithPopup }, { auth, googleAuthProvider }] = await Promise.all([
-      import('firebase/auth'),
-      import('../lib/firebase'),
-    ]);
-    usedFirebaseAuthRef.current = true;
-    const cred = await signInWithPopup(auth, googleAuthProvider);
-    const idToken = await cred.user.getIdToken();
-    setAuthToken(idToken);
-    const data = await apiFetch<AuthSessionResponse>('/api/auth/firebase', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${idToken}` },
-    });
-    if (data.token) {
-      setAuthToken(data.token);
-    }
-    setUser(data.user);
-    setCompany(data.company);
-    setTemplate(data.template);
-    return data.user;
-  };
-
   const logout = async () => {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // ignore network error on logout
     }
-    if (usedFirebaseAuthRef.current) {
-      try {
-        const [{ signOut }, { auth }] = await Promise.all([
-          import('firebase/auth'),
-          import('../lib/firebase'),
-        ]);
-        await signOut(auth);
-      } catch {
-        // ignore if not signed in with Firebase
-      }
-      usedFirebaseAuthRef.current = false;
+    setAuthToken(null);
+    clearApiCache();
+    setUser(null);
+    setCompany(null);
+    setTemplate(null);
+  };
+
+  const logoutAll = async () => {
+    try {
+      await apiFetch('/api/auth/logout-all', { method: 'POST' });
+    } catch {
+      // ignore network error on logout-all
     }
     setAuthToken(null);
     clearApiCache();
@@ -119,8 +96,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         template,
         loading,
         loginWithCredentials,
-        loginWithGoogle,
         logout,
+        logoutAll,
         refreshSession,
       }}
     >

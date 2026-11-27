@@ -26,6 +26,7 @@ export function getAuthToken(): string | null {
 
 async function executeFetch<T>(url: string, options: RequestInit): Promise<T> {
   const headers = new Headers(options.headers || {});
+  headers.set('X-Requested-With', 'portal');
   if (memoryToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }

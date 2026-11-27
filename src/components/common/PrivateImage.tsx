@@ -26,8 +26,11 @@ export function PrivateImage({ src, onError, decoding = 'async', ...props }: Pri
     Boolean(syncCached) || shouldStartWithBearer
   );
 
+  const [failed, setFailed] = useState(false);
+
   useEffect(() => {
     let active = true;
+    setFailed(false);
     const cachedNow = isPrivateApiFile ? getCachedAuthenticatedDataUrl(src) : null;
     if (cachedNow) {
       setResolvedSrc(cachedNow);
@@ -43,7 +46,10 @@ export function PrivateImage({ src, onError, decoding = 'async', ...props }: Pri
           if (active) setResolvedSrc(dataUrl);
         })
         .catch(() => {
-          if (active) setResolvedSrc(src);
+          if (active) {
+            setFailed(true);
+            setResolvedSrc(undefined);
+          }
         });
     } else {
       setResolvedSrc(src);
@@ -62,12 +68,26 @@ export function PrivateImage({ src, onError, decoding = 'async', ...props }: Pri
       void fetchAuthenticatedDataUrl(src)
         .then((dataUrl) => setResolvedSrc(dataUrl))
         .catch(() => {
+          setFailed(true);
           onError?.(e);
         });
       return;
     }
+    setFailed(true);
     onError?.(e);
   };
+
+  if (failed) {
+    return (
+      <div
+        role="img"
+        aria-label={props.alt || 'Image unavailable'}
+        className={`flex items-center justify-center bg-slate-100 text-[11px] font-medium text-slate-400 ${props.className || ''}`}
+      >
+        No Photo
+      </div>
+    );
+  }
 
   return (
     <img
