@@ -35,6 +35,7 @@ interface SendCvWhatsAppModalProps {
   isOpen: boolean;
   onClose: () => void;
   worker?: WorkerDetail | null;
+  preselectedWorkerIds?: string[];
   companyOverride?: Company | null;
   templateOverride?: CompanyCvTemplate | null;
   initialLanguage?: CvLang;
@@ -46,6 +47,7 @@ export function SendCvWhatsAppModal({
   isOpen,
   onClose,
   worker = null,
+  preselectedWorkerIds = [],
   companyOverride = null,
   templateOverride = null,
   initialLanguage = 'AR',
@@ -60,9 +62,11 @@ export function SendCvWhatsAppModal({
   const [gatewayConfigured, setGatewayConfigured] = useState<boolean>(true);
   const [loadingCustomers, setLoadingCustomers] = useState(false);
 
+  const [multiWorkerMode, setMultiWorkerMode] = useState<boolean>(!worker);
   const [publishedWorkers, setPublishedWorkers] = useState<WorkerSummary[]>([]);
-  const [selectedWorkerIds, setSelectedWorkerIds] = useState<string[]>(
-    worker?.id ? [worker.id] : []
+  const [loadingWorkers, setLoadingWorkers] = useState(false);
+  const [selectedWorkerIds, setSelectedWorkerIds] = useState<string[]>(() =>
+    worker?.id ? [worker.id] : preselectedWorkerIds
   );
   const [workerSearch, setWorkerSearch] = useState('');
 
@@ -102,12 +106,31 @@ export function SendCvWhatsAppModal({
     }
   }, [directShareState, workerResults]);
 
+  const loadPublishedWorkers = (fallbackIds: string[]) => {
+    setLoadingWorkers(true);
+    apiFetch<WorkerSummary[]>('/api/candidates')
+      .then((list) => {
+        setPublishedWorkers(list);
+        const validIds = new Set(list.map((w) => w.id));
+        setSelectedWorkerIds((prev) => {
+          const base = prev.length > 0 ? prev : fallbackIds;
+          const filtered = base.filter((id) => validIds.has(id));
+          if (filtered.length > 0) return filtered;
+          return list.length > 0 ? [list[0].id] : [];
+        });
+      })
+      .catch(() => {})
+      .finally(() => setLoadingWorkers(false));
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     resetOutputs();
     setCopiedCaption(false);
     setLanguage(initialLanguage);
     setSelectedCustomerIds(preselectedCustomerIds);
+    setWorkerSearch('');
+    setCustomerSearch('');
 
     setLoadingCustomers(true);
     apiFetch<{
@@ -125,21 +148,26 @@ export function SendCvWhatsAppModal({
 
     if (worker) {
       seedWorkerDetail(worker);
+      setMultiWorkerMode(false);
       setSelectedWorkerIds([worker.id]);
     } else {
-      apiFetch<WorkerSummary[]>('/api/candidates')
-        .then((list) => {
-          setPublishedWorkers(list);
-          if (list.length > 0) {
-            setSelectedWorkerIds((prev) => (prev.length > 0 ? prev : [list[0].id]));
-          }
-        })
-        .catch(() => {});
+      setMultiWorkerMode(true);
+      setSelectedWorkerIds(preselectedWorkerIds);
+      loadPublishedWorkers(preselectedWorkerIds);
     }
-  }, [isOpen, worker?.id]);
+  }, [isOpen, worker?.id, preselectedWorkerIds]);
+
+  const handleEnableMultiWorkerMode = () => {
+    setMultiWorkerMode(true);
+    const initialIds = worker?.id ? [worker.id] : selectedWorkerIds;
+    setSelectedWorkerIds(initialIds);
+    if (publishedWorkers.length === 0) {
+      loadPublishedWorkers(initialIds);
+    }
+  };
 
   const activeWorkersList = useMemo(() => {
-    if (worker) {
+    if (worker && !multiWorkerMode) {
       return [
         {
           id: worker.id,
@@ -150,10 +178,33 @@ export function SendCvWhatsAppModal({
       ];
     }
     const byId = new Map(publishedWorkers.map((w) => [w.id, w]));
+    if (worker && !byId.has(worker.id)) {
+      byId.set(worker.id, {
+        id: worker.id,
+        workerCode: worker.workerCode,
+        status: worker.status,
+        fullNameEn: worker.fullNameEn,
+        fullNameAr: worker.fullNameAr,
+        dateOfBirth: worker.dateOfBirth,
+        age: worker.age ?? 0,
+        gender: worker.gender,
+        religion: worker.religion,
+        maritalStatus: worker.maritalStatus,
+        passportNumber: worker.passportNumber,
+        occupationCode: worker.occupationCode,
+        expectedSalarySar: worker.expectedSalarySar,
+        experienceYears: worker.experienceYears,
+        facePhotoPath: worker.facePhotoPath,
+        fullBodyPhotoPath: worker.fullBodyPhotoPath,
+        contractedCompanyId: worker.contractedCompanyId ?? null,
+        contractedAt: worker.contractedAt ?? null,
+        updatedAt: '',
+      });
+    }
     return selectedWorkerIds
       .map((id) => byId.get(id))
       .filter((w): w is WorkerSummary => Boolean(w));
-  }, [worker, publishedWorkers, selectedWorkerIds]);
+  }, [worker, multiWorkerMode, publishedWorkers, selectedWorkerIds]);
 
   const filteredPublishedWorkers = useMemo(() => {
     const q = workerSearch.trim().toLowerCase();
@@ -195,6 +246,13 @@ export function SendCvWhatsAppModal({
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
+
+  const selectAllVisibleWorkers = () => {
+    const ids = filteredPublishedWorkers.map((w) => w.id);
+    setSelectedWorkerIds((prev) => Array.from(new Set([...prev, ...ids])));
+  };
+
+  const clearWorkerSelection = () => setSelectedWorkerIds([]);
 
   const toggleCustomer = (id: string) => {
     setSelectedCustomerIds((prev) =>
@@ -255,6 +313,7 @@ export function SendCvWhatsAppModal({
       language,
       format,
       customCaption: caption,
+      preserveExistingResults: true,
     });
   };
 
@@ -336,8 +395,8 @@ export function SendCvWhatsAppModal({
             />
 
             {/* Candidate Selection (either locked to current worker or multi-picker) */}
-            {worker ? (
-              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+            {worker && !multiWorkerMode ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
                 <div>
                   <p className="text-xs text-slate-500">Selected Candidate</p>
                   <p className="text-sm font-bold text-slate-900">
@@ -347,9 +406,18 @@ export function SendCvWhatsAppModal({
                     </span>
                   </p>
                 </div>
-                <span className="text-xs font-medium text-slate-600">
-                  Branded for {effectiveCompany?.nameEn || 'Agency'}
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-medium text-slate-600">
+                    Branded for {effectiveCompany?.nameEn || 'Agency'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleEnableMultiWorkerMode}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-slate-100 whitespace-nowrap"
+                  >
+                    + Select more CVs
+                  </button>
+                </div>
               </div>
             ) : (
               <div>
@@ -357,14 +425,59 @@ export function SendCvWhatsAppModal({
                   <span className="text-xs font-semibold text-slate-700">
                     Published Candidates ({activeWorkersList.length} selected)
                   </span>
-                  <Link
-                    to="/agent/send-cv"
-                    onClick={onClose}
-                    className="text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
-                  >
-                    Open full Send CV workspace
-                  </Link>
+                  <div className="flex items-center gap-3 text-xs">
+                    {publishedWorkers.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={selectAllVisibleWorkers}
+                          className="font-medium text-sky-700 hover:underline"
+                        >
+                          Select visible
+                        </button>
+                        {selectedWorkerIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={clearWorkerSelection}
+                            className="font-medium text-slate-500 hover:text-slate-800"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <Link
+                      to="/agent/send-cv"
+                      onClick={onClose}
+                      className="font-semibold text-sky-700 hover:underline whitespace-nowrap"
+                    >
+                      Open full workspace
+                    </Link>
+                  </div>
                 </div>
+                {activeWorkersList.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {activeWorkersList.map((w) => (
+                      <span
+                        key={w.id}
+                        className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900"
+                      >
+                        <span className="font-mono-tabular">{w.workerCode}</span>
+                        <span className="max-w-[120px] truncate font-normal text-sky-700">
+                          {w.fullNameEn}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleWorker(w.id)}
+                          aria-label={`Remove ${w.workerCode}`}
+                          className="rounded text-sky-600 hover:text-sky-900"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-3">
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -372,12 +485,16 @@ export function SendCvWhatsAppModal({
                       type="text"
                       value={workerSearch}
                       onChange={(e) => setWorkerSearch(e.target.value)}
-                      placeholder="Filter published candidates..."
+                      placeholder="Filter published candidates by name or code..."
                       className="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs"
                     />
                   </div>
-                  <div className="max-h-36 divide-y divide-slate-100 overflow-y-auto">
-                    {filteredPublishedWorkers.length === 0 ? (
+                  <div className="max-h-40 divide-y divide-slate-100 overflow-y-auto">
+                    {loadingWorkers ? (
+                      <p className="py-3 text-center text-xs text-slate-500">
+                        Loading published candidates...
+                      </p>
+                    ) : filteredPublishedWorkers.length === 0 ? (
                       <p className="py-3 text-center text-xs text-slate-500">
                         No published candidates found.
                       </p>
@@ -646,6 +763,40 @@ export function SendCvWhatsAppModal({
                 </div>
               )}
             </div>
+            {activeWorkersList.length > 0 && selectedCustomerIds.length > 0 && (
+              <div className="rounded-lg border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950">
+                {gatewayConfigured ? (
+                  <p>
+                    <span className="font-semibold">Batch Dispatch Summary:</span>{' '}
+                    <span className="font-mono-tabular font-semibold">
+                      {activeWorkersList.length}{' '}
+                      {activeWorkersList.length === 1 ? 'CV' : 'CVs'} ×{' '}
+                      {selectedCustomerIds.length}{' '}
+                      {selectedCustomerIds.length === 1 ? 'recipient' : 'recipients'}
+                    </span>{' '}
+                    ={' '}
+                    <span className="font-mono-tabular font-bold">
+                      {activeWorkersList.length * selectedCustomerIds.length}
+                    </span>{' '}
+                    total WhatsApp deliveries
+                  </p>
+                ) : (
+                  <p>
+                    <span className="font-semibold">Direct Share Summary:</span>{' '}
+                    <span className="font-mono-tabular font-semibold">
+                      {activeWorkersList.length}{' '}
+                      {activeWorkersList.length === 1 ? 'CV file' : 'CV files'}
+                    </span>{' '}
+                    will be downloaded for{' '}
+                    <span className="font-mono-tabular font-semibold">
+                      {selectedCustomerIds.length}{' '}
+                      {selectedCustomerIds.length === 1 ? 'WhatsApp chat' : 'WhatsApp chats'}
+                    </span>
+                    .
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Pinned Footer Actions */}
@@ -671,7 +822,13 @@ export function SendCvWhatsAppModal({
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   <span>
                     {progress
-                      ? `${gatewayConfigured ? 'Sending' : 'Generating'} ${progress.current}/${progress.total}...`
+                      ? `${
+                          progress.phase === 'sending'
+                            ? 'Sending'
+                            : progress.phase === 'downloading'
+                              ? 'Downloading'
+                              : 'Generating'
+                        } ${progress.current}/${progress.total} (${progress.workerCode})...`
                       : gatewayConfigured
                         ? 'Generating & Sending...'
                         : 'Generating CV...'}

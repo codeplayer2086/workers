@@ -1,12 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Download, Eye, LayoutGrid, List, MessageCircle, Search, Send, Users, X } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { PrivateImage } from '../../components/common/PrivateImage';
 import { SendCvWhatsAppModal } from '../../components/cv/SendCvWhatsAppModal';
 import { apiFetch } from '../../lib/api';
 import { EDUCATION_LEVELS, OCCUPATIONS, SKILL_LABELS } from '../../lib/cv-dictionary';
-import { serializeWorkerIdsQuery } from '../../lib/whatsapp-utils';
 import type { WorkerDetail, WorkerSummary } from '../../types/portal';
 
 export function AgentCandidatesPage() {
@@ -29,7 +28,6 @@ type Candidate = WorkerSummary & {
 };
 
 export function AgentCandidateCatalog() {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const appliedFilters = searchParams.toString();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -39,6 +37,7 @@ export function AgentCandidateCatalog() {
   const [limit, setLimit] = useState(12);
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<string[]>([]);
   const [whatsAppWorker, setWhatsAppWorker] = useState<WorkerDetail | null>(null);
+  const [batchWhatsAppWorkerIds, setBatchWhatsAppWorkerIds] = useState<string[] | null>(null);
   const [loadingWhatsAppId, setLoadingWhatsAppId] = useState<string | null>(null);
   const [whatsAppError, setWhatsAppError] = useState<string | null>(null);
 
@@ -59,8 +58,7 @@ export function AgentCandidateCatalog() {
 
   const handleLaunchBatchSendCv = () => {
     if (selectedWorkerIds.length === 0) return;
-    const query = serializeWorkerIdsQuery(selectedWorkerIds);
-    navigate(`/agent/send-cv?workers=${encodeURIComponent(query)}`);
+    setBatchWhatsAppWorkerIds([...selectedWorkerIds]);
   };
 
   const openWhatsAppForCandidate = async (candidateId: string) => {
@@ -432,6 +430,14 @@ export function AgentCandidateCatalog() {
           isOpen={true}
           onClose={() => setWhatsAppWorker(null)}
           worker={whatsAppWorker}
+        />
+      )}
+
+      {batchWhatsAppWorkerIds !== null && (
+        <SendCvWhatsAppModal
+          isOpen={true}
+          onClose={() => setBatchWhatsAppWorkerIds(null)}
+          preselectedWorkerIds={batchWhatsAppWorkerIds}
         />
       )}
     </>

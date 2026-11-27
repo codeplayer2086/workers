@@ -49,6 +49,7 @@ export interface BatchDispatchProgress {
   total: number;
   workerCode: string;
   workerName: string;
+  recipientCount: number;
   phase: 'loading' | 'generating' | 'sending' | 'downloading';
 }
 
@@ -201,8 +202,16 @@ export function useBatchCvDispatch({
       language: CvLang;
       format: 'PDF' | 'PNG';
       customCaption: string;
+      preserveExistingResults?: boolean;
     }) => {
-      const { workers, customers, language, format, customCaption } = params;
+      const {
+        workers,
+        customers,
+        language,
+        format,
+        customCaption,
+        preserveExistingResults = false,
+      } = params;
 
       if (workers.length === 0) {
         setError('Select at least one published candidate first.');
@@ -220,7 +229,9 @@ export function useBatchCvDispatch({
       revokeObjectUrls();
       setSending(true);
       setError(null);
-      setWorkerResults(null);
+      if (!preserveExistingResults) {
+        setWorkerResults(null);
+      }
       setDirectShareState(null);
 
       const customerIds = customers.map((c) => c.id);
@@ -243,6 +254,7 @@ export function useBatchCvDispatch({
               total: workers.length,
               workerCode: summary.workerCode,
               workerName: localizedName,
+              recipientCount: customers.length,
               phase: 'loading',
             });
 
@@ -256,6 +268,7 @@ export function useBatchCvDispatch({
               workerCode: detail.workerCode,
               workerName:
                 language === 'AR' ? detail.fullNameAr || detail.fullNameEn : detail.fullNameEn,
+              recipientCount: customers.length,
               phase: 'generating',
             });
 
@@ -274,6 +287,7 @@ export function useBatchCvDispatch({
               workerCode: detail.workerCode,
               workerName:
                 language === 'AR' ? detail.fullNameAr || detail.fullNameEn : detail.fullNameEn,
+              recipientCount: customers.length,
               phase: 'downloading',
             });
 
@@ -356,6 +370,7 @@ export function useBatchCvDispatch({
               total: workers.length,
               workerCode: summary.workerCode,
               workerName: localizedName,
+              recipientCount: customers.length,
               phase: 'loading',
             });
 
@@ -369,6 +384,7 @@ export function useBatchCvDispatch({
               total: workers.length,
               workerCode: detail.workerCode,
               workerName: displayName,
+              recipientCount: customers.length,
               phase: 'generating',
             });
 
@@ -386,6 +402,7 @@ export function useBatchCvDispatch({
               total: workers.length,
               workerCode: detail.workerCode,
               workerName: displayName,
+              recipientCount: customers.length,
               phase: 'sending',
             });
 
@@ -406,13 +423,14 @@ export function useBatchCvDispatch({
               }),
             });
 
-            accumulated.push({
+            const nextBlock: BatchCvWorkerDispatchResult = {
               workerId: detail.id,
               workerCode: detail.workerCode,
               workerName: displayName,
               errorMsg: null,
               recipients: response.results,
-            });
+            };
+            accumulated.push(nextBlock);
           } catch (workerErr) {
             accumulated.push({
               workerId: summary.id,
@@ -433,7 +451,37 @@ export function useBatchCvDispatch({
           }
 
           if (mountedRef.current) {
-            setWorkerResults([...accumulated]);
+            if (preserveExistingResults) {
+              setWorkerResults((prev) => {
+                const base = prev ? [...prev] : [];
+                for (const updated of accumulated) {
+                  const idx = base.findIndex((item) => item.workerId === updated.workerId);
+                  if (idx === -1) {
+                    base.push(updated);
+                    continue;
+                  }
+                  const existing = base[idx];
+                  const updatedByCust = new Map(
+                    updated.recipients.map((r) => [r.customerId, r])
+                  );
+                  const mergedRecipients = existing.recipients.map(
+                    (r) => updatedByCust.get(r.customerId) ?? r
+                  );
+                  for (const r of updated.recipients) {
+                    if (!mergedRecipients.some((m) => m.customerId === r.customerId)) {
+                      mergedRecipients.push(r);
+                    }
+                  }
+                  base[idx] = {
+                    ...updated,
+                    recipients: mergedRecipients,
+                  };
+                }
+                return base;
+              });
+            } else {
+              setWorkerResults([...accumulated]);
+            }
           }
         }
 
