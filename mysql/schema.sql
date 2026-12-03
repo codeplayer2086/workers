@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS companies (
   contact_email VARCHAR(255) NULL,
   contact_phone VARCHAR(64) NULL,
   logo_path TEXT NULL,
+  cv_header_path TEXT NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -40,7 +41,7 @@ CREATE TABLE IF NOT EXISTS users (
   full_name VARCHAR(255) NOT NULL,
   email VARCHAR(255) NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
-  role ENUM('ADMIN', 'EMPLOYEE', 'AGENT') NOT NULL,
+  role ENUM('ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE') NOT NULL,
   company_id VARCHAR(64) NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   is_super_admin BOOLEAN NOT NULL DEFAULT FALSE,
@@ -54,7 +55,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS workers (
   id VARCHAR(64) NOT NULL PRIMARY KEY,
   worker_code VARCHAR(64) NOT NULL UNIQUE,
-  status ENUM('DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED') NOT NULL DEFAULT 'DRAFT',
+  status ENUM('DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED', 'REJECTED') NOT NULL DEFAULT 'DRAFT',
   full_name_en VARCHAR(255) NOT NULL,
   full_name_ar VARCHAR(255) NULL,
   date_of_birth DATETIME NOT NULL,
@@ -175,3 +176,26 @@ CREATE TABLE IF NOT EXISTS cv_share_logs (
   CONSTRAINT fk_sharelog_worker FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+
+CREATE TABLE IF NOT EXISTS contract_settings (id INT PRIMARY KEY, duration_days INT NOT NULL, updated_by VARCHAR(64) NULL, updated_at DATETIME(3) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS worker_lifecycle (
+      worker_id VARCHAR(64) PRIMARY KEY, status VARCHAR(32) NOT NULL DEFAULT 'pending_contact',
+      contacted_at DATETIME(3) NULL, countdown_deadline DATETIME(3) NULL, stopped_at DATETIME(3) NULL,
+      completed_at DATETIME(3) NULL, final_decision_at DATETIME(3) NULL, version INT NOT NULL DEFAULT 0,
+      INDEX lifecycle_status_deadline (status, countdown_deadline),
+      FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS contract_problems (
+      id VARCHAR(64) PRIMARY KEY, worker_id VARCHAR(64) NOT NULL, description TEXT NOT NULL,
+      supporting_notes TEXT NULL, reported_by VARCHAR(64) NOT NULL, reported_at DATETIME(3) NOT NULL,
+      decision VARCHAR(16) NULL, resolved_by VARCHAR(64) NULL, resolved_at DATETIME(3) NULL, resolution_notes TEXT NULL,
+      INDEX problem_worker (worker_id, reported_at), FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS lifecycle_events (
+      id VARCHAR(64) PRIMARY KEY, worker_id VARCHAR(64) NOT NULL, request_id VARCHAR(64) NOT NULL UNIQUE,
+      previous_status VARCHAR(32) NULL, new_status VARCHAR(32) NOT NULL, action VARCHAR(40) NOT NULL,
+      actor_id VARCHAR(64) NULL, occurred_at DATETIME(3) NOT NULL, version INT NOT NULL DEFAULT 0, notes TEXT NULL, problem_id VARCHAR(64) NULL,
+      INDEX lifecycle_history (worker_id, occurred_at), FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO contract_settings (id,duration_days,updated_at) VALUES (1,90,UTC_TIMESTAMP(3));

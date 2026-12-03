@@ -1,3 +1,5 @@
+import { ContractLifecyclePanel } from '../../components/contracts/ContractLifecyclePanel';
+import { WorkerVideo } from '../../components/common/WorkerVideo';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { FileCheck2, Lock, Trash2, Upload } from 'lucide-react';
@@ -8,6 +10,7 @@ import {
 } from '../../components/forms/WorkerMultiStepForm';
 import { apiFetch } from '../../lib/api';
 import { DOC_TYPES } from '../../lib/cv-dictionary';
+import type { WorkerStatus } from '../../lib/validation';
 import type { Company, WorkerDetail, WorkerDocumentItem } from '../../types/portal';
 
 export function WorkerEditPage() {
@@ -96,8 +99,9 @@ export function WorkerEditPage() {
     }
   };
 
-  const handleStatusChange = async (nextStatus: 'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED') => {
-    if (!id) return;
+  const handleStatusChange = async (nextStatus: Exclude<WorkerStatus, 'CONTRACTED'>) => {
+    if (!id || submitting) return;
+    setSubmitting(true);
     setError(null);
     setFeedback(null);
     try {
@@ -106,9 +110,11 @@ export function WorkerEditPage() {
         body: JSON.stringify({ status: nextStatus }),
       });
       setWorker(updated);
-      setFeedback(`Worker status updated to ${updated.status}.`);
+      setFeedback(updated.status === 'REJECTED' ? 'Worker marked as rejected.' : `Worker status updated to ${updated.status}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to change status');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -128,7 +134,7 @@ export function WorkerEditPage() {
       setWorker(updated);
       setContractedCompany(companies.find((c) => c.id === contractCompanyId) ?? null);
       setShowContractModal(false);
-      setFeedback('Worker marked as CONTRACTED and hidden from other international agents.');
+      setFeedback('Worker marked as CONTRACTED and hidden from other company representatives.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to mark contracted');
     }
@@ -201,7 +207,7 @@ export function WorkerEditPage() {
             <div>
               <p className="text-xs font-medium text-slate-500">Current Lifecycle Status</p>
               <p className="mt-1 font-display text-lg font-bold text-slate-900">
-                {worker.status}
+                {worker.status === 'REJECTED' ? 'Reject' : worker.status}
                 {worker.status === 'CONTRACTED' && contractedCompany && (
                   <span className="ml-2 text-sm font-normal text-slate-600">
                     with {contractedCompany.nameEn}
@@ -214,6 +220,7 @@ export function WorkerEditPage() {
               {worker.status !== 'PUBLISHED' && (
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={() => handleStatusChange('PUBLISHED')}
                   className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                 >
@@ -223,15 +230,27 @@ export function WorkerEditPage() {
               {worker.status === 'PUBLISHED' && (
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={() => handleStatusChange('UNPUBLISHED')}
                   className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Unpublish
                 </button>
               )}
+              {worker.status !== 'REJECTED' && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleStatusChange('REJECTED')}
+                  className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-50"
+                >
+                  Reject
+                </button>
+              )}
               {worker.status !== 'CONTRACTED' && (
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={() => setShowContractModal(true)}
                   className="rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800"
                 >
@@ -336,6 +355,8 @@ export function WorkerEditPage() {
               </div>
             )}
           </section>
+          <ContractLifecyclePanel workerId={worker.id} />
+          <WorkerVideo workerId={worker.id} />
         </div>
       )}
 

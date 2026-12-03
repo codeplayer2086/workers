@@ -13,12 +13,13 @@ import {
 } from 'drizzle-orm/mysql-core';
 import { relations } from 'drizzle-orm';
 
-export const userRoleEnum = mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'AGENT']);
+export const userRoleEnum = mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE']);
 export const workerStatusEnum = mysqlEnum('status', [
   'DRAFT',
   'PUBLISHED',
   'UNPUBLISHED',
   'CONTRACTED',
+  'REJECTED',
 ]);
 export const cvLanguageEnum = mysqlEnum('language', ['EN', 'AR']);
 export const cvFormatEnum = mysqlEnum('format', ['PDF', 'PNG']);
@@ -58,6 +59,7 @@ export const companies = mysqlTable('companies', {
   contactEmail: varchar('contact_email', { length: 255 }),
   contactPhone: varchar('contact_phone', { length: 64 }),
   logoPath: text('logo_path'),
+  cvHeaderPath: text('cv_header_path'),
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
@@ -90,7 +92,7 @@ export const users = mysqlTable(
     fullName: varchar('full_name', { length: 255 }).notNull(),
     email: varchar('email', { length: 255 }).notNull().unique(),
     passwordHash: text('password_hash').notNull(),
-    role: mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'AGENT']).notNull(),
+    role: mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE']).notNull(),
     companyId: varchar('company_id', { length: 64 }).references(() => companies.id, {
       onDelete: 'restrict',
     }),
@@ -108,7 +110,7 @@ export const workers = mysqlTable(
   {
     id: varchar('id', { length: 64 }).primaryKey(),
     workerCode: varchar('worker_code', { length: 64 }).notNull().unique(),
-    status: mysqlEnum('status', ['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED'])
+    status: workerStatusEnum
       .notNull()
       .default('DRAFT'),
 
@@ -348,3 +350,40 @@ export const workerDocumentsRelations = relations(workerDocuments, ({ one }) => 
     references: [workers.id],
   }),
 }));
+
+// Contract follow-up is independent of recruitment publication status.
+export const contractSettings = mysqlTable('contract_settings', {
+  id: int('id').primaryKey(),
+  durationDays: int('duration_days').notNull(),
+  updatedBy: varchar('updated_by', { length: 64 }),
+  updatedAt: datetime('updated_at', { mode: 'date', fsp: 3 }).notNull(),
+});
+export const workerLifecycle = mysqlTable('worker_lifecycle', {
+  workerId: varchar('worker_id', { length: 64 }).primaryKey().references(() => workers.id, { onDelete: 'cascade' }),
+  status: varchar('status', { length: 32 }).notNull().default('pending_contact'),
+  contactedAt: datetime('contacted_at', { mode: 'date', fsp: 3 }),
+  countdownDeadline: datetime('countdown_deadline', { mode: 'date', fsp: 3 }),
+  stoppedAt: datetime('stopped_at', { mode: 'date', fsp: 3 }),
+  completedAt: datetime('completed_at', { mode: 'date', fsp: 3 }),
+  finalDecisionAt: datetime('final_decision_at', { mode: 'date', fsp: 3 }),
+  version: int('version').notNull().default(0),
+}, table => [index('lifecycle_status_deadline').on(table.status, table.countdownDeadline)]);
+export const contractProblems = mysqlTable('contract_problems', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  workerId: varchar('worker_id', { length: 64 }).notNull().references(() => workers.id, { onDelete: 'cascade' }),
+  description: text('description').notNull(), supportingNotes: text('supporting_notes'),
+  reportedBy: varchar('reported_by', { length: 64 }).notNull(),
+  reportedAt: datetime('reported_at', { mode: 'date', fsp: 3 }).notNull(),
+  decision: varchar('decision', { length: 16 }), resolvedBy: varchar('resolved_by', { length: 64 }),
+  resolvedAt: datetime('resolved_at', { mode: 'date', fsp: 3 }), resolutionNotes: text('resolution_notes'),
+}, table => [index('problem_worker').on(table.workerId, table.reportedAt)]);
+export const lifecycleEvents = mysqlTable('lifecycle_events', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  workerId: varchar('worker_id', { length: 64 }).notNull().references(() => workers.id, { onDelete: 'cascade' }),
+  requestId: varchar('request_id', { length: 64 }).notNull().unique(),
+  previousStatus: varchar('previous_status', { length: 32 }), newStatus: varchar('new_status', { length: 32 }).notNull(),
+  action: varchar('action', { length: 40 }).notNull(), actorId: varchar('actor_id', { length: 64 }),
+  occurredAt: datetime('occurred_at', { mode: 'date', fsp: 3 }).notNull(),
+  version: int('version').notNull().default(0),
+  notes: text('notes'), problemId: varchar('problem_id', { length: 64 }),
+}, table => [index('lifecycle_history').on(table.workerId, table.occurredAt)]);

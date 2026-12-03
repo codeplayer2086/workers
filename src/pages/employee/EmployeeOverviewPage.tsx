@@ -1,3 +1,4 @@
+import { ContractLifecycleSummary } from '../../components/contracts/ContractLifecycleSummary';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Bell, CalendarDays, FileText, Globe2, RefreshCw, UserPlus, Users } from 'lucide-react';
@@ -31,6 +32,7 @@ const statusStyles: Record<WorkerStatus, [string, string]> = {
   DRAFT: ['Draft', 'bg-blue-50 text-blue-800'],
   UNPUBLISHED: ['Unpublished', 'bg-amber-50 text-amber-800'],
   CONTRACTED: ['Contracted', 'bg-violet-50 text-violet-800'],
+  REJECTED: ['Reject', 'bg-red-50 text-red-800'],
 };
 const noticeColors = { success: 'bg-emerald-500', info: 'bg-blue-500', warning: 'bg-amber-500' };
 
@@ -53,6 +55,7 @@ export function EmployeeOverviewPage() {
           Last login: {new Date(data.lastLoginAt).toLocaleString()}
         </p>
       )}>
+      <ContractLifecycleSummary />
       {error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{error}</p>}
       {!data && !error && <p role="status" className="portal-panel p-4 text-sm">Loading employee dashboard…</p>}
       {data && (

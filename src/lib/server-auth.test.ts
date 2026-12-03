@@ -88,14 +88,14 @@ test('requireAuth rejects missing token, external RS256 Bearer JWT, and invalid 
   }
 });
 
-test('requireAuth authenticates signed session tokens for ADMIN, EMPLOYEE, and AGENT without uid', async () => {
+test('requireAuth authenticates signed session tokens for ADMIN, EMPLOYEE, and COMPANY_REPRESENTATIVE without uid', async () => {
   const original = process.env.SESSION_SECRET;
   process.env.SESSION_SECRET = TEST_SECRET;
   try {
-    const roles: Array<{ id: string; role: 'ADMIN' | 'EMPLOYEE' | 'AGENT'; companyId: string | null }> = [
+    const roles: Array<{ id: string; role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY_REPRESENTATIVE'; companyId: string | null }> = [
       { id: 'usr_admin_1', role: 'ADMIN', companyId: null },
       { id: 'usr_emp_1', role: 'EMPLOYEE', companyId: null },
-      { id: 'usr_agent_1', role: 'AGENT', companyId: 'comp_1' },
+      { id: 'usr_agent_1', role: 'COMPANY_REPRESENTATIVE', companyId: 'comp_1' },
     ];
 
     for (const entry of roles) {
@@ -169,7 +169,7 @@ test('requireAuth rejects revoked tokenVersion or inactive cached user with 401'
       id: 'usr_revoked',
       fullName: 'Revoked User',
       email: 'revoked@agency.example',
-      role: 'AGENT',
+      role: 'COMPANY_REPRESENTATIVE',
       companyId: 'comp_1',
       isActive: true,
       isSuperAdmin: false,

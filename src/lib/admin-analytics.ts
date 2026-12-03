@@ -1,8 +1,10 @@
+import type { WorkerStatus } from './validation.ts';
+
 export interface WorkerAnalyticsInput {
   id: string;
   workerCode: string;
   fullNameEn: string;
-  status: 'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED' | 'CONTRACTED';
+  status: WorkerStatus;
   occupationCode: string;
   passportExpiryDate: Date | string | null;
   facePhotoPath: string | null;
@@ -18,7 +20,7 @@ export interface CompanyAnalyticsInput {
 }
 
 export interface UserAnalyticsInput {
-  role: 'ADMIN' | 'EMPLOYEE' | 'AGENT';
+  role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY_REPRESENTATIVE';
   companyId: string | null;
   isActive: boolean;
 }
@@ -163,7 +165,7 @@ export function buildCompanyEngagement(
   return companyList
     .map((c) => {
       const agentCount = userList.filter(
-        (u) => u.role === 'AGENT' && u.companyId === c.id && u.isActive
+        (u) => u.role === 'COMPANY_REPRESENTATIVE' && u.companyId === c.id && u.isActive
       ).length;
       const compDownloads = downloadList.filter((d) => d.companyId === c.id);
       const enExports = compDownloads.filter((d) => d.language === 'EN').length;

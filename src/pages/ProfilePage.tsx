@@ -1,3 +1,4 @@
+import { CompanyHeaderUpload } from '../components/cv/CompanyHeaderUpload';
 import React, { useEffect, useState } from 'react';
 import {
   Building2,
@@ -197,6 +198,8 @@ export function ProfilePage() {
             </div>
           )}
         </section>
+
+        {user.role === 'COMPANY_REPRESENTATIVE' && company && <CompanyHeaderUpload key={company.id} company={company} onUploaded={() => { void refreshSession(); }} />}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Update Name & Email */}

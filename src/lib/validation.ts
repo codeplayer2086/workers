@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
-export const userRoleSchema = z.enum(['ADMIN', 'EMPLOYEE', 'AGENT']);
-export const workerStatusSchema = z.enum(['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED']);
+export const userRoleSchema = z.enum(['ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE']);
+export const workerStatusSchema = z.enum(['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED', 'REJECTED']);
+export const workerStatusChangeSchema = workerStatusSchema.exclude(['CONTRACTED']);
 export const skillValueSchema = z.enum(['YES', 'NO', 'WILLING']);
 
 export const skillsMatrixSchema = z.object({
@@ -54,6 +55,10 @@ export const cvTemplateUpdateSchema = z.object({
 });
 
 export const MIN_PASSWORD_LENGTH = 10;
+
+export const adminPasswordResetSchema = z.object({
+  password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
+});
 
 export function getPasswordPolicyError(
   password: string,
@@ -253,7 +258,7 @@ export type WorkerStatus = z.infer<typeof workerStatusSchema>;
 
 export function canUserViewWorker(role: UserRole, status: WorkerStatus): boolean {
   if (role === 'ADMIN' || role === 'EMPLOYEE') return true;
-  return status === 'PUBLISHED';
+  return role === 'COMPANY_REPRESENTATIVE';
 }
 
 export function canUserAccessInternalDocuments(role: UserRole): boolean {

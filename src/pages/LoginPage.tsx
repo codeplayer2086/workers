@@ -13,7 +13,7 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const redirectForRole = (role: 'ADMIN' | 'EMPLOYEE' | 'AGENT') => {
+  const redirectForRole = (role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY_REPRESENTATIVE') => {
     if (role === 'ADMIN') navigate('/admin');
     else if (role === 'EMPLOYEE') navigate('/employee');
     else navigate('/agent');

@@ -8,11 +8,14 @@ import {
 } from '../../lib/cv-dictionary';
 import { apiFetch } from '../../lib/api';
 import { PrivateImage } from '../common/PrivateImage';
+import { WorkerExperienceBadge } from '../common/WorkerExperienceBadge';
+import { getWorkerExperienceYears } from '../../lib/worker-experience';
+import type { WorkerStatus } from '../../lib/validation';
 import type { PreviousCountryExperience, SkillsMatrix } from '../../db/schema.ts';
 import type { WorkerDetail } from '../../types/portal';
 
 export interface WorkerFormPayload {
-  status: 'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED' | 'CONTRACTED';
+  status: WorkerStatus;
   fullNameEn: string;
   fullNameAr: string;
   dateOfBirth: string;
@@ -172,7 +175,7 @@ export function WorkerMultiStepForm({
     }
   };
 
-  const handleSave = async (targetStatus?: 'DRAFT' | 'PUBLISHED') => {
+  const handleSave = async (targetStatus: WorkerStatus) => {
     setFormError(null);
     if (!form.fullNameEn.trim()) {
       setFormError('Full Name (English) is required.');
@@ -184,13 +187,12 @@ export function WorkerMultiStepForm({
       document.getElementById('wkr-passport')?.focus();
       return;
     }
-    const finalStatus = targetStatus ?? form.status;
-    if (finalStatus === 'PUBLISHED' && (!facePreview || !fullBodyPreview)) {
+    if (targetStatus === 'PUBLISHED' && (!facePreview || !fullBodyPreview)) {
       setFormError('Both Personal Face Photo and Full-Body Photo are required before publishing.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    await onSubmit({ ...form, status: finalStatus }, { faceFile, fullBodyFile });
+    await onSubmit({ ...form, status: targetStatus }, { faceFile, fullBodyFile });
   };
 
   const renderPreviewImage = (src: string, alt: string, className: string) => {
@@ -442,9 +444,12 @@ export function WorkerMultiStepForm({
             </div>
 
             <div>
-              <label htmlFor="wkr-exp-years" className="block text-xs font-medium text-slate-700">
-                Total Experience (Years)
-              </label>
+              <div className="flex items-center gap-2">
+                <label htmlFor="wkr-exp-years" className="text-xs font-medium text-slate-700">
+                  Total Experience (Years)
+                </label>
+                <WorkerExperienceBadge years={getWorkerExperienceYears(form)} />
+              </div>
               <input
                 id="wkr-exp-years"
                 type="number"
@@ -939,6 +944,16 @@ export function WorkerMultiStepForm({
 
         {/* Primary Action Bar */}
         <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-5">
+          {initialWorker?.status === 'REJECTED' && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => handleSave('REJECTED')}
+              className="rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              {submitting ? 'Saving...' : 'Save changes'}
+            </button>
+          )}
           <button
             type="button"
             disabled={submitting}

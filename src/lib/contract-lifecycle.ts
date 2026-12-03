@@ -1,0 +1,41 @@
+export const LIFECYCLE_STATUSES = ['pending_contact', 'contacted', 'successful_contract', 'problematic_contract', 'return'] as const;
+export type LifecycleStatus = typeof LIFECYCLE_STATUSES[number];
+export type LifecycleAction = 'contact' | 'success' | 'report_problem' | 'add_note' | 'solve' | 'unsolved';
+export interface LifecycleState {
+  status: LifecycleStatus;
+  contactedAt: string | null;
+  countdownDeadline: string | null;
+  stoppedAt: string | null;
+  completedAt: string | null;
+  finalDecisionAt: string | null;
+  version: number;
+}
+export class LifecycleError extends Error {
+  constructor(message: string, public statusCode = 409) { super(message); }
+}
+export function canManageLifecycle(role: string) { return role === 'ADMIN' || role === 'EMPLOYEE'; }
+export function planLifecycleTransition(state: LifecycleState, action: LifecycleAction, notes: string, days: number, now: Date): LifecycleState {
+  const allowed: Record<LifecycleAction, LifecycleStatus[]> = {
+    contact: ['pending_contact'], success: ['contacted'], report_problem: ['contacted'],
+    add_note: ['problematic_contract'], solve: ['problematic_contract'], unsolved: ['problematic_contract'],
+  };
+  if (!allowed[action]?.includes(state.status)) throw new LifecycleError('The worker status changed or this action is not allowed. Refresh and try again.');
+  if (['report_problem', 'add_note', 'solve', 'unsolved'].includes(action) && !notes.trim()) throw new LifecycleError('Description or resolution notes are required.', 400);
+  const next = { ...state, version: state.version + 1 };
+  const time = now.toISOString();
+  if (action === 'contact') {
+    if (!Number.isInteger(days) || days < 1 || days > 3650) throw new LifecycleError('Invalid follow-up duration.', 400);
+    next.status = 'contacted'; next.contactedAt = time;
+    next.countdownDeadline = new Date(now.getTime() + days * 86400000).toISOString();
+  }
+  if (action === 'report_problem') next.status = 'problematic_contract';
+  if (action === 'solve') next.status = 'contacted';
+  if (action === 'success') { next.status = 'successful_contract'; next.completedAt = time; next.stoppedAt = time; }
+  if (action === 'unsolved') { next.status = 'return'; next.finalDecisionAt = time; next.stoppedAt = time; }
+  return next;
+}
+export function countdown(state: Pick<LifecycleState, 'countdownDeadline' | 'stoppedAt'>, now = Date.now()) {
+  if (!state.countdownDeadline) return { started: false, stopped: false, expired: false, remainingMs: 0 };
+  const remainingMs = Math.max(0, Date.parse(state.countdownDeadline) - (state.stoppedAt ? Date.parse(state.stoppedAt) : now));
+  return { started: true, stopped: !!state.stoppedAt, expired: remainingMs === 0, remainingMs };
+}

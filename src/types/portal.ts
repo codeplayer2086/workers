@@ -28,7 +28,7 @@ export interface AdminAgentRow {
   id: string;
   fullName: string;
   email: string;
-  role: 'AGENT';
+  role: 'COMPANY_REPRESENTATIVE';
   companyId: string | null;
   companyNameEn: string | null;
   companyNameAr: string | null;
@@ -43,13 +43,6 @@ export interface AdminEmployeeRow {
   role: 'EMPLOYEE';
   isActive: boolean;
   createdAt: string;
-}
-
-export interface AdminPasswordResetResult {
-  id: string;
-  fullName: string;
-  email: string;
-  temporaryPassword: string;
 }
 
 export interface CompanyCvTemplate {
@@ -79,6 +72,7 @@ export interface Company {
   contactEmail: string | null;
   contactPhone: string | null;
   logoPath: string | null;
+  cvHeaderPath?: string | null;
   isActive: boolean;
   template?: CompanyCvTemplate | null;
   agentCount?: number;
@@ -99,6 +93,7 @@ export interface WorkerSummary {
   occupationCode: string;
   expectedSalarySar: number | null;
   experienceYears: number;
+  previousCountries?: PreviousCountryExperience[] | null;
   facePhotoPath: string | null;
   fullBodyPhotoPath: string | null;
   contractedCompanyId: string | null;

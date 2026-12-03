@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, PieChart, Zap, type LucideIcon } from 'lucide-react';
+import type { WorkerStatus } from '../../lib/validation';
 
 export function DashboardMetric({ label, value, icon: Icon, tone, to }: {
   label: string;
@@ -39,16 +40,16 @@ export function DashboardPanel({ title, icon: Icon, children, action }: {
   );
 }
 
-type Status = 'PUBLISHED' | 'DRAFT' | 'UNPUBLISHED' | 'CONTRACTED';
-const statuses: { key: Status; label: string; color: string }[] = [
+const statuses: { key: WorkerStatus; label: string; color: string }[] = [
   { key: 'PUBLISHED', label: 'Published', color: '#0a9c67' },
   { key: 'DRAFT', label: 'Draft', color: '#176ce8' },
   { key: 'UNPUBLISHED', label: 'Unpublished', color: '#e98d14' },
   { key: 'CONTRACTED', label: 'Contracted', color: '#7746c7' },
+  { key: 'REJECTED', label: 'Reject', color: '#dc2626' },
 ];
 
 export function WorkerStatusOverview({ counts, directory = '/employee/workers' }: {
-  counts: Record<Status, number> & { total: number };
+  counts: Record<WorkerStatus, number> & { total: number };
   directory?: string;
 }) {
   let offset = 0;

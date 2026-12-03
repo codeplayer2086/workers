@@ -1,4 +1,9 @@
+import { ensureLifecycleTables } from './lifecycle-bootstrap.ts';
 import { pool } from './index.ts';
+import type { RowDataPacket } from 'mysql2';
+import { workers } from './schema.ts';
+
+const WORKER_STATUS_COLUMN = `${workers.status.getSQLType()} NOT NULL DEFAULT 'DRAFT'`;
 
 const MYSQL_DDL_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS companies (
@@ -11,6 +16,7 @@ const MYSQL_DDL_STATEMENTS: string[] = [
     contact_email VARCHAR(255) NULL,
     contact_phone VARCHAR(64) NULL,
     logo_path TEXT NULL,
+    cv_header_path TEXT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -39,7 +45,7 @@ const MYSQL_DDL_STATEMENTS: string[] = [
     full_name VARCHAR(255) NOT NULL,
     email VARCHAR(255) NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role ENUM('ADMIN', 'EMPLOYEE', 'AGENT') NOT NULL,
+    role ENUM('ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE') NOT NULL,
     company_id VARCHAR(64) NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     is_super_admin BOOLEAN NOT NULL DEFAULT FALSE,
@@ -53,7 +59,7 @@ const MYSQL_DDL_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS workers (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     worker_code VARCHAR(64) NOT NULL UNIQUE,
-    status ENUM('DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED') NOT NULL DEFAULT 'DRAFT',
+    status ${WORKER_STATUS_COLUMN},
     full_name_en VARCHAR(255) NOT NULL,
     full_name_ar VARCHAR(255) NULL,
     date_of_birth DATETIME NOT NULL,
@@ -180,7 +186,16 @@ export async function ensureMySqlTablesExist(): Promise<void> {
     await pool.query(stmt);
   }
 
+
+
   // Upgrade pre-existing MySQL databases cleanly without requiring manual ALTER TABLE
+  const [[workerStatus]] = await pool.query<(RowDataPacket & { Type: string })[]>(
+    "SHOW COLUMNS FROM workers LIKE 'status'"
+  );
+  if (workerStatus?.Type.replace(/\s/g, '').toUpperCase() === "ENUM('DRAFT','PUBLISHED','UNPUBLISHED','CONTRACTED')") {
+    await pool.query(`ALTER TABLE workers MODIFY COLUMN status ${WORKER_STATUS_COLUMN}`);
+  }
+
   const [encColRows] = await pool.query("SHOW COLUMNS FROM users LIKE 'encrypted_password'");
   if (Array.isArray(encColRows) && encColRows.length > 0) {
     await pool.query('UPDATE users SET encrypted_password = NULL WHERE encrypted_password IS NOT NULL');
@@ -194,6 +209,22 @@ export async function ensureMySqlTablesExist(): Promise<void> {
     );
   }
 
+  const [headerColumns] = await pool.query("SHOW COLUMNS FROM companies LIKE 'cv_header_path'");
+  if (Array.isArray(headerColumns) && !headerColumns.length) {
+    await pool.query('ALTER TABLE companies ADD COLUMN cv_header_path TEXT NULL');
+  }
+  await ensureLifecycleTables();
+  const [conflicts] = await pool.query<RowDataPacket[]>("SELECT company_id, GROUP_CONCAT(id) AS account_ids FROM users WHERE role IN ('AGENT','COMPANY_REPRESENTATIVE') AND is_active = TRUE GROUP BY company_id HAVING COUNT(*) > 1 OR company_id IS NULL");
+  if (conflicts.length) console.warn("Representative uniqueness migration deferred: admin must resolve duplicate assignments. Admin login remains available.");
+  const [[roleColumn]] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM users LIKE 'role'");
+  if (!String(roleColumn.Type).includes("'COMPANY_REPRESENTATIVE'")) {
+  await pool.query("ALTER TABLE users MODIFY role ENUM('ADMIN','EMPLOYEE','AGENT','COMPANY_REPRESENTATIVE') NOT NULL");
+  }
+  await pool.query("UPDATE users SET role = 'COMPANY_REPRESENTATIVE', token_version = token_version + 1 WHERE role = 'AGENT'");
+  const [representativeColumn] = await pool.query("SHOW COLUMNS FROM users LIKE 'active_representative_company'");
+  if (!conflicts.length && Array.isArray(representativeColumn) && !representativeColumn.length) {
+    await pool.query("ALTER TABLE users ADD COLUMN active_representative_company VARCHAR(64) GENERATED ALWAYS AS (CASE WHEN role = 'COMPANY_REPRESENTATIVE' AND is_active = TRUE THEN company_id ELSE NULL END) STORED, ADD UNIQUE INDEX users_one_active_representative (active_representative_company)");
+  }
   const [superAdminRows] = await pool.query("SHOW COLUMNS FROM users LIKE 'is_super_admin'");
   if (Array.isArray(superAdminRows) && superAdminRows.length === 0) {
     await pool.query(

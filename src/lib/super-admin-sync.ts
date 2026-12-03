@@ -6,7 +6,7 @@ export interface SuperAdminUserRecord {
   fullName: string;
   email: string;
   passwordHash: string;
-  role: 'ADMIN' | 'EMPLOYEE' | 'AGENT';
+  role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY_REPRESENTATIVE';
   companyId: string | null;
   isActive: boolean;
   isSuperAdmin: boolean;

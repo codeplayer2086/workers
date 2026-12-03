@@ -1,3 +1,4 @@
+import { ContractLifecycleSummary } from '../../components/contracts/ContractLifecycleSummary';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -14,6 +15,7 @@ import { DashboardShell } from '../../components/layout/DashboardShell';
 import { DashboardMetric, QuickActions, WorkerStatusOverview } from '../../components/layout/DashboardPanels';
 import { apiFetch } from '../../lib/api';
 import { getOccupationLabel } from '../../lib/cv-dictionary';
+import type { WorkerStatus } from '../../lib/validation';
 import type {
   CompanyEngagementItem,
   OccupationStatItem,
@@ -22,13 +24,7 @@ import type {
 import type { AuditLogItem, CvDownloadLogItem } from '../../types/portal';
 
 interface AdminOverviewData {
-  statusCounts: {
-    total: number;
-    DRAFT: number;
-    PUBLISHED: number;
-    UNPUBLISHED: number;
-    CONTRACTED: number;
-  };
+  statusCounts: Record<WorkerStatus, number> & { total: number };
   companyCount: number;
   agentCount: number;
   employeeCount: number;
@@ -76,6 +72,7 @@ export function AdminOverviewPage() {
         </div>
       }
     >
+      <ContractLifecycleSummary />
       {loading && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

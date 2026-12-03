@@ -12,20 +12,22 @@ const profile = { label: 'My Account', to: '/profile', icon: UserCircle };
 const navigation = {
   ADMIN: [
     { label: 'Dashboard', to: '/admin', icon: House },
+    { label: 'Contract Lifecycle', to: '/employee/contracts', icon: ClipboardList },
     { label: 'Workers', to: workerDirectory, icon: Users, nested: true },
     { label: 'Employees', to: '/admin/employees', icon: UserCheck },
     { label: 'Companies & CV', to: '/admin/companies', icon: Building2 },
-    { label: 'International Agents', to: '/admin/agents', icon: Globe2 },
+    { label: 'Company Representatives', to: '/admin/agents', icon: Globe2 },
     { label: 'Activity Logs', to: '/admin/logs', icon: ClipboardList },
     profile,
   ],
   EMPLOYEE: [
     { label: 'Dashboard', to: '/employee', icon: House },
     { label: 'Register Worker', to: '/employee/workers/new', icon: UserPlus },
+    { label: 'Contract Lifecycle', to: '/employee/contracts', icon: ClipboardList },
     { label: 'All Workers', to: workerDirectory, icon: Users, nested: true },
     profile,
   ],
-  AGENT: [
+  COMPANY_REPRESENTATIVE: [
     { label: 'Dashboard', to: '/agent', icon: House },
     { label: 'Browse Workers', to: agentDirectory, icon: Users, nested: true },
     { label: 'Send CV', to: '/agent/send-cv', icon: Send },
@@ -104,14 +106,14 @@ export function DashboardShell({
       : navigation[user.role];
   const homePath = items[0].to;
   const isHome = location.pathname === homePath;
-  const directory = user.role === 'AGENT' ? agentDirectory : workerDirectory;
+  const directory = user.role === 'COMPANY_REPRESENTATIVE' ? agentDirectory : workerDirectory;
   const roleLabel =
     user.role === 'ADMIN'
       ? user.isSuperAdmin
         ? 'Super Administrator'
         : 'Administrator'
-      : { EMPLOYEE: 'Employee', AGENT: 'International Agent' }[user.role];
-  const accountName = user.role === 'AGENT' ? company?.nameEn || user.fullName : user.fullName;
+      : { EMPLOYEE: 'Employee', COMPANY_REPRESENTATIVE: 'Company Representative' }[user.role];
+  const accountName = user.role === 'COMPANY_REPRESENTATIVE' ? company?.nameEn || user.fullName : user.fullName;
   const initials = accountName.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
 
   const sidebar = (mobile: boolean) => (

@@ -1,5 +1,6 @@
+import { CompanyHeaderUpload } from '../../components/cv/CompanyHeaderUpload';
 import React, { useEffect, useState } from 'react';
-import { Building2, Palette, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Building2, Palette, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { apiFetch } from '../../lib/api';
 import { transliterateCompanyNameToArabicFallback } from '../../lib/cv-dictionary';
@@ -27,7 +28,6 @@ export function AdminCompaniesPage() {
   // Template Editor & Delete Modal State
   const [tpl, setTpl] = useState<CompanyCvTemplate | null>(null);
   const [savingTpl, setSavingTpl] = useState(false);
-  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Company | null>(null);
   const [deletingCompany, setDeletingCompany] = useState(false);
 
@@ -153,29 +153,6 @@ export function AdminCompaniesPage() {
     }
   };
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !selectedCompany) return;
-    setUploadingLogo(true);
-    setError(null);
-    try {
-      const fd = new FormData();
-      fd.append('logo', file);
-      const res = await apiFetch<{ logoPath: string }>(
-        `/api/admin/companies/${selectedCompany.id}/logo`,
-        { method: 'POST', body: fd }
-      );
-      setCompanies((prev) =>
-        prev.map((c) => (c.id === selectedCompany.id ? { ...c, logoPath: res.logoPath } : c))
-      );
-      setFeedback('Company logo updated and optimized.');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Logo upload failed');
-    } finally {
-      setUploadingLogo(false);
-    }
-  };
-
   const handleSaveTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCompany || !tpl) return;
@@ -191,8 +168,6 @@ export function AdminCompaniesPage() {
             primaryColor: tpl.primaryColor,
             secondaryColor: tpl.secondaryColor,
             accentColor: tpl.accentColor,
-            headerTextEn: tpl.headerTextEn,
-            headerTextAr: tpl.headerTextAr,
             footerTextEn: tpl.footerTextEn,
             footerTextAr: tpl.footerTextAr,
             showPassportNumber: tpl.showPassportNumber,
@@ -427,16 +402,7 @@ export function AdminCompaniesPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>{uploadingLogo ? 'Uploading...' : 'Upload Logo'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleLogoUpload}
-                        className="sr-only"
-                      />
-                    </label>
+
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(selectedCompany)}
@@ -447,6 +413,8 @@ export function AdminCompaniesPage() {
                     </button>
                   </div>
                 </div>
+
+                <CompanyHeaderUpload key={selectedCompany.id} company={selectedCompany} onUploaded={cvHeaderPath => setCompanies(prev => prev.map(c => c.id === selectedCompany.id ? { ...c, cvHeaderPath } : c))} />
 
                 {/* Color Palette */}
                 <div>
@@ -502,31 +470,8 @@ export function AdminCompaniesPage() {
                   </div>
                 </div>
 
-                {/* Custom Headers & Footers */}
+                {/* Footer settings */}
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      CV Header Text (English)
-                    </label>
-                    <input
-                      type="text"
-                      value={tpl.headerTextEn || ''}
-                      onChange={(e) => setTpl({ ...tpl, headerTextEn: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      CV Header Text (Arabic)
-                    </label>
-                    <input
-                      type="text"
-                      dir="rtl"
-                      value={tpl.headerTextAr || ''}
-                      onChange={(e) => setTpl({ ...tpl, headerTextAr: e.target.value })}
-                      className="font-arabic mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700">
                       CV Footer Text (English)

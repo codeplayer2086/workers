@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
-  Copy,
   Eye,
   EyeOff,
   KeyRound,
@@ -14,6 +12,7 @@ import {
   UserCog,
   UserPlus,
 } from 'lucide-react';
+import { AdminPasswordResetDialog } from '../../components/admin/AdminPasswordResetDialog';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import {
   AdminUserProfileModal,
@@ -21,7 +20,7 @@ import {
 } from '../../components/admin/AdminUserProfileModal';
 import { apiFetch } from '../../lib/api';
 import { getPasswordPolicyError, MIN_PASSWORD_LENGTH } from '../../lib/validation';
-import type { AdminEmployeeRow, AdminPasswordResetResult } from '../../types/portal';
+import type { AdminEmployeeRow } from '../../types/portal';
 
 type ViewMode = 'GRID' | 'LIST';
 
@@ -45,19 +44,7 @@ export function AdminEmployeesPage() {
   const [profileTarget, setProfileTarget] = useState<AdminEmployeeRow | null>(null);
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<AdminEmployeeRow | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [resettingId, setResettingId] = useState<string | null>(null);
-  const [tempResetResult, setTempResetResult] = useState<AdminPasswordResetResult | null>(null);
-  const [copiedTempPwd, setCopiedTempPwd] = useState(false);
-
-  const handleCopyTempPassword = async (tempPwd: string) => {
-    try {
-      await navigator.clipboard.writeText(tempPwd);
-      setCopiedTempPwd(true);
-      setTimeout(() => setCopiedTempPwd(false), 1800);
-    } catch {
-      // Ignore clipboard failure
-    }
-  };
+  const [passwordResetTarget, setPasswordResetTarget] = useState<AdminEmployeeRow | null>(null);
 
   useEffect(() => {
     apiFetch<AdminEmployeeRow[]>('/api/admin/employees')
@@ -132,25 +119,6 @@ export function AdminEmployeesPage() {
       setError(err instanceof Error ? err.message : 'Failed to delete employee');
     } finally {
       setDeleting(false);
-    }
-  };
-
-  const handleResetPassword = async (emp: AdminEmployeeRow) => {
-    setResettingId(emp.id);
-    setError(null);
-    setFeedback(null);
-    setCopiedTempPwd(false);
-    try {
-      const res = await apiFetch<AdminPasswordResetResult>(
-        `/api/admin/users/${emp.id}/reset-password`,
-        { method: 'POST' }
-      );
-      setTempResetResult(res);
-      setFeedback(`Issued a one-time temporary password for ${emp.fullName}.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reset password');
-    } finally {
-      setResettingId(null);
     }
   };
 
@@ -323,12 +291,11 @@ export function AdminEmployeesPage() {
                       </button>
                       <button
                         type="button"
-                        disabled={resettingId === emp.id}
-                        onClick={() => handleResetPassword(emp)}
+                        onClick={() => setPasswordResetTarget(emp)}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                       >
                         <KeyRound className="h-3.5 w-3.5 text-sky-600" />
-                        <span>{resettingId === emp.id ? 'Resetting...' : 'Reset password'}</span>
+                        <span>Set password</span>
                       </button>
                     </div>
 
@@ -387,12 +354,11 @@ export function AdminEmployeesPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={resettingId === emp.id}
-                            onClick={() => handleResetPassword(emp)}
+                            onClick={() => setPasswordResetTarget(emp)}
                             className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
                           >
                             <KeyRound className="h-3 w-3 text-sky-600" />
-                            <span>{resettingId === emp.id ? 'Resetting...' : 'Reset password'}</span>
+                            <span>Set password</span>
                           </button>
                           <button
                             type="button"
@@ -435,63 +401,17 @@ export function AdminEmployeesPage() {
         }}
       />
 
-      {/* One-Time Temporary Password Modal */}
-      {tempResetResult && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="temp-employee-password-title"
-        >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <h3
-              id="temp-employee-password-title"
-              className="font-display text-base font-bold text-slate-900"
-            >
-              Temporary Password Issued
-            </h3>
-            <p className="mt-1.5 text-xs text-slate-600">
-              Share this temporary password securely with{' '}
-              <span className="font-semibold text-slate-900">{tempResetResult.fullName}</span> (
-              {tempResetResult.email}). For security, it is shown only once and cannot be retrieved
-              later.
-            </p>
-            <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-              <span className="font-mono-tabular text-sm font-bold text-slate-900 select-all">
-                {tempResetResult.temporaryPassword}
-              </span>
-              <button
-                type="button"
-                onClick={() => handleCopyTempPassword(tempResetResult.temporaryPassword)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                {copiedTempPwd ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>Copy</span>
-                  </>
-                )}
-              </button>
-            </div>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  setTempResetResult(null);
-                  setCopiedTempPwd(false);
-                }}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
+      {passwordResetTarget && (
+        <AdminPasswordResetDialog
+          account={passwordResetTarget}
+          resetUrl={`/api/admin/users/${passwordResetTarget.id}/reset-password`}
+          onClose={() => setPasswordResetTarget(null)}
+          onSaved={() => {
+            setError(null);
+            setFeedback(`Password updated for ${passwordResetTarget.fullName}.`);
+            setPasswordResetTarget(null);
+          }}
+        />
       )}
 
       {/* Quick Delete Confirmation Modal */}

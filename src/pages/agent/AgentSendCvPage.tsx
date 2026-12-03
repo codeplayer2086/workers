@@ -1,3 +1,4 @@
+import { CvFormatSelector, useCvLayout } from '../../components/cv/CvFormatSelector';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -31,6 +32,7 @@ import {
 import type { AgentCustomerItem, WorkerSummary } from '../../types/portal';
 
 export function AgentSendCvPage() {
+  const [cvLayout, setCvLayout] = useCvLayout();
   const { user, company, template } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -293,6 +295,7 @@ export function AgentSendCvPage() {
       }
     >
       <div className="space-y-5">
+        <CvFormatSelector value={cvLayout} onChange={setCvLayout} />
         {!gatewayConfigured && (
           <div
             role="status"
@@ -884,6 +887,7 @@ export function AgentSendCvPage() {
           aria-hidden="true"
         >
           <CVDocumentA4
+                  layout={cvLayout}
             ref={offscreenCvRef}
             candidate={renderTargetWorker}
             company={company}

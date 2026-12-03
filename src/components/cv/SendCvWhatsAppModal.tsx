@@ -1,3 +1,4 @@
+import { CvFormatSelector, useCvLayout } from './CvFormatSelector';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -54,6 +55,7 @@ export function SendCvWhatsAppModal({
   preselectedCustomerIds = [],
   onSent,
 }: SendCvWhatsAppModalProps) {
+  const [cvLayout, setCvLayout] = useCvLayout();
   const { user, company: authCompany, template: authTemplate } = useAuth();
   const effectiveCompany = companyOverride ?? authCompany;
   const effectiveTemplate = templateOverride ?? authTemplate;
@@ -331,6 +333,7 @@ export function SendCvWhatsAppModal({
         className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
+              <CvFormatSelector value={cvLayout} onChange={setCvLayout} />
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
@@ -866,6 +869,7 @@ export function SendCvWhatsAppModal({
             aria-hidden="true"
           >
             <CVDocumentA4
+                  layout={cvLayout}
               ref={offscreenCvRef}
               candidate={renderTargetWorker}
               company={effectiveCompany}

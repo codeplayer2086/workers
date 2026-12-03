@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   Briefcase,
   CheckCircle2,
+  CircleX,
   EyeOff,
   FileText,
   LayoutGrid,
@@ -13,11 +14,13 @@ import {
 } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { PrivateImage } from '../../components/common/PrivateImage';
+import { WorkerExperienceBadge } from '../../components/common/WorkerExperienceBadge';
 import { apiFetch } from '../../lib/api';
 import { OCCUPATIONS } from '../../lib/cv-dictionary';
+import { getWorkerExperienceYears } from '../../lib/worker-experience';
 import type { WorkerSummary } from '../../types/portal';
 
-const STATUS_TABS = ['ALL', 'PUBLISHED', 'DRAFT', 'UNPUBLISHED', 'CONTRACTED'] as const;
+const STATUS_TABS = ['ALL', 'PUBLISHED', 'DRAFT', 'UNPUBLISHED', 'CONTRACTED', 'REJECTED'] as const;
 type DirectoryViewMode = 'GRID' | 'LIST';
 
 function WorkerStatusBadge({ status }: { status: WorkerSummary['status'] }) {
@@ -42,6 +45,14 @@ function WorkerStatusBadge({ status }: { status: WorkerSummary['status'] }) {
       <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 whitespace-nowrap">
         <FileText className="h-3 w-3" />
         Draft
+      </span>
+    );
+  }
+  if (status === 'REJECTED') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-800 whitespace-nowrap">
+        <CircleX className="h-3 w-3" />
+        Reject
       </span>
     );
   }
@@ -126,7 +137,7 @@ function WorkersDirectory({ params: initialParams }: { params: URLSearchParams }
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {tab === 'ALL' ? 'All Records' : tab}
+                {tab === 'ALL' ? 'All Records' : tab === 'REJECTED' ? 'Reject' : tab}
               </button>
             ))}
           </div>
@@ -234,7 +245,10 @@ function WorkersDirectory({ params: initialParams }: { params: URLSearchParams }
                         <span className="font-mono-tabular text-[11px] font-semibold text-sky-700">
                           {w.workerCode}
                         </span>
-                        <WorkerStatusBadge status={w.status} />
+                        <div className="flex flex-wrap justify-end gap-1">
+                          <WorkerExperienceBadge years={getWorkerExperienceYears(w)} />
+                          <WorkerStatusBadge status={w.status} />
+                        </div>
                       </div>
                       <h2 className="mt-1 truncate font-display text-base font-bold text-slate-900">
                         {w.fullNameEn}
@@ -260,7 +274,7 @@ function WorkersDirectory({ params: initialParams }: { params: URLSearchParams }
                     <div>
                       <p className="text-[11px] text-slate-500">Age / Exp</p>
                       <p className="font-mono-tabular font-semibold text-slate-900">
-                        {w.age}y · {w.experienceYears > 0 ? `${w.experienceYears}y` : 'Fresh'}
+                        {w.age}y · {getWorkerExperienceYears(w)}y
                       </p>
                     </div>
                     <div>
@@ -328,7 +342,10 @@ function WorkersDirectory({ params: initialParams }: { params: URLSearchParams }
                             )}
                           </div>
                           <div>
-                            <p className="font-semibold text-slate-900">{w.fullNameEn}</p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="font-semibold text-slate-900">{w.fullNameEn}</p>
+                              <WorkerExperienceBadge years={getWorkerExperienceYears(w)} />
+                            </div>
                             <p className="font-mono-tabular text-xs text-slate-500">
                               {w.workerCode} · {w.age} yrs · {w.religion}
                             </p>
@@ -341,7 +358,7 @@ function WorkersDirectory({ params: initialParams }: { params: URLSearchParams }
                       <td className="px-5 py-3 text-xs text-slate-700">
                         {OCCUPATIONS[w.occupationCode]?.en || w.occupationCode}
                         <span className="block text-[11px] text-slate-500">
-                          {w.experienceYears > 0 ? `${w.experienceYears} yrs exp` : 'Fresh'}
+                          {getWorkerExperienceYears(w)} yrs exp
                         </span>
                       </td>
                       <td className="px-5 py-3 text-xs">

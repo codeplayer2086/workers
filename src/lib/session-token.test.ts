@@ -17,7 +17,7 @@ test('signSessionTokenWithSecret embeds tokenVersion and verifies cleanly', () =
 
 test('verifySessionTokenWithSecret rejects tampered, expired, or legacy tokens without tokenVersion', () => {
   const now = 1_700_000_000_000;
-  const token = signSessionTokenWithSecret('usr_123', 'AGENT', 0, TEST_SECRET, now);
+  const token = signSessionTokenWithSecret('usr_123', 'COMPANY_REPRESENTATIVE', 0, TEST_SECRET, now);
 
   assert.equal(verifySessionTokenWithSecret(`${token}x`, TEST_SECRET, now + 1000), null);
   assert.equal(

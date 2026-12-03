@@ -1,4 +1,7 @@
 import 'dotenv/config';
+import { installLifecycleRoutes } from './src/lib/lifecycle-routes.ts';
+import { installCompanyHeader } from './src/lib/company-header.ts';
+import { installWorkerVideo } from './src/lib/worker-video.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -39,6 +42,7 @@ import {
   type AuthRequest,
 } from './src/lib/server-auth.ts';
 import {
+  adminPasswordResetSchema,
   adminUpdateUserSchema,
   companyCreateSchema,
   contractWorkerSchema,
@@ -48,9 +52,12 @@ import {
   createEmployeeSchema,
   cvLogSchema,
   cvTemplateUpdateSchema,
+  getPasswordPolicyError,
   selfProfileUpdateSchema,
   sendCvWhatsAppSchema,
   workerInputSchema,
+  workerStatusChangeSchema,
+  workerStatusSchema,
 } from './src/lib/validation.ts';
 import {
   resolvePrivateFilePath,
@@ -82,7 +89,6 @@ import {
   verifyNumberOnCentralWhatsApp,
 } from './src/lib/whatsapp-gateway.ts';
 import {
-  generateTemporaryPassword,
   isAllowedCsrfOrigin,
   validateSessionSecret,
   validateSuperAdminConfig,
@@ -191,7 +197,7 @@ async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
         id: string;
         fullName: string;
         email: string;
-        role: 'ADMIN' | 'EMPLOYEE' | 'AGENT';
+        role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY_REPRESENTATIVE';
         companyId: string | null;
         isActive: boolean;
         isSuperAdmin: boolean;
@@ -355,9 +361,11 @@ function createApp() {
       next();
     } catch (err) {
       console.error('Database initialization failed:', err);
-      res.status(500).json({
-        error:
-          'Unable to connect to TiDB/MySQL database. Verify your host, port, username, password, database name, and TLS/SSL settings in AI Studio Secrets or .env.',
+      const assignmentConflict = err instanceof Error && err.message.startsWith('Admin must resolve representative assignments');
+      res.status(assignmentConflict ? 503 : 500).json({
+        error: assignmentConflict
+          ? 'Database connected, but role migration is blocked: a company has multiple active representative accounts. An admin must select the account to retain before startup can finish.'
+          : 'Unable to initialize TiDB/MySQL database. Check the server logs for the specific connection or migration error.',
       });
     }
   });
@@ -492,7 +500,11 @@ function createApp() {
     }
   });
 
-  // ── SELF-SERVICE PROFILE (ADMIN, EMPLOYEE, AGENT) ───────────────────────────
+  installWorkerVideo(app);
+  installCompanyHeader(app);
+  installLifecycleRoutes(app);
+
+  // ── SELF-SERVICE PROFILE (ADMIN, EMPLOYEE, COMPANY_REPRESENTATIVE) ───────────────────────────
   app.get('/api/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
       const context = await getUserContextPayload(req.currentUser!);
@@ -588,12 +600,12 @@ function createApp() {
       const bucket = String(req.params.bucket) as PrivateFileBucket;
       const filename = String(req.params.filename);
 
-      if (!['face', 'full', 'docs', 'logos'].includes(bucket)) {
+      if (!['face', 'full', 'docs', 'logos', 'headers'].includes(bucket)) {
         res.status(404).json({ error: 'File not found' });
         return;
       }
 
-      if (bucket === 'docs' && req.currentUser!.role === 'AGENT') {
+      if (bucket === 'docs' && req.currentUser!.role === 'COMPANY_REPRESENTATIVE') {
         res.status(403).json({ error: 'Agents are not permitted to download raw compliance files' });
         return;
       }
@@ -604,7 +616,7 @@ function createApp() {
         return;
       }
 
-      if (req.currentUser!.role === 'AGENT') {
+      if (req.currentUser!.role === 'COMPANY_REPRESENTATIVE') {
         const fileUrlPath = `/api/files/${bucket}/${filename}`;
         if (bucket === 'face' || bucket === 'full') {
           const matchedWorker = await db
@@ -612,7 +624,6 @@ function createApp() {
             .from(workers)
             .where(
               and(
-                eq(workers.status, 'PUBLISHED'),
                 bucket === 'face'
                   ? eq(workers.facePhotoPath, fileUrlPath)
                   : eq(workers.fullBodyPhotoPath, fileUrlPath)
@@ -620,20 +631,20 @@ function createApp() {
             )
             .limit(1);
           if (matchedWorker.length === 0) {
-            res.status(403).json({ error: 'Access denied: candidate photo is not published' });
+            res.status(403).json({ error: 'Access denied: candidate photo is unavailable' });
             return;
           }
-        } else if (bucket === 'logos') {
+        } else if (bucket === 'logos' || bucket === 'headers') {
           if (!req.currentUser!.companyId) {
             res.status(403).json({ error: 'Access denied' });
             return;
           }
           const [comp] = await db
-            .select({ logoPath: companies.logoPath })
+            .select({ logoPath: companies.logoPath, cvHeaderPath: companies.cvHeaderPath })
             .from(companies)
             .where(eq(companies.id, req.currentUser!.companyId))
             .limit(1);
-          if (!comp || comp.logoPath !== fileUrlPath) {
+          if (!comp || (bucket === 'headers' ? comp.cvHeaderPath : comp.logoPath) !== fileUrlPath) {
             res.status(403).json({ error: 'Access denied: logo belongs to another company' });
             return;
           }
@@ -777,6 +788,7 @@ function createApp() {
         PUBLISHED: 0,
         UNPUBLISHED: 0,
         CONTRACTED: 0,
+        REJECTED: 0,
       };
       const occMap = new Map<
         string,
@@ -786,10 +798,7 @@ function createApp() {
       for (const row of workerStatusOccGroups) {
         const cnt = Number(row.count);
         statusCounts.total += cnt;
-        if (row.status === 'DRAFT') statusCounts.DRAFT += cnt;
-        else if (row.status === 'PUBLISHED') statusCounts.PUBLISHED += cnt;
-        else if (row.status === 'UNPUBLISHED') statusCounts.UNPUBLISHED += cnt;
-        else if (row.status === 'CONTRACTED') statusCounts.CONTRACTED += cnt;
+        statusCounts[row.status] += cnt;
 
         const existing = occMap.get(row.occupationCode) ?? {
           occupationCode: row.occupationCode,
@@ -812,7 +821,7 @@ function createApp() {
       const activeAgentsByCompany = new Map<string, number>();
       for (const u of userGroups) {
         const cnt = Number(u.count);
-        if (u.role === 'AGENT') {
+        if (u.role === 'COMPANY_REPRESENTATIVE') {
           agentCount += cnt;
           if (u.isActive && u.companyId) {
             activeAgentsByCompany.set(
@@ -896,7 +905,7 @@ function createApp() {
               count: count(),
             })
             .from(users)
-            .where(eq(users.role, 'AGENT'))
+            .where(eq(users.role, 'COMPANY_REPRESENTATIVE'))
             .groupBy(users.companyId),
         ]);
         const templateMap = new Map(templateRows.map((t) => [t.companyId, t]));
@@ -1165,7 +1174,7 @@ function createApp() {
         })
         .from(users)
         .leftJoin(companies, eq(users.companyId, companies.id))
-        .where(eq(users.role, 'AGENT'))
+        .where(eq(users.role, 'COMPANY_REPRESENTATIVE'))
         .orderBy(desc(users.createdAt));
 
       res.json(rows);
@@ -1211,7 +1220,7 @@ function createApp() {
         fullName: parsed.data.fullName,
         email: normalizedEmail,
         passwordHash,
-        role: 'AGENT',
+        role: 'COMPANY_REPRESENTATIVE',
         companyId: company.id,
         isActive: true,
         tokenVersion: 0,
@@ -1219,7 +1228,7 @@ function createApp() {
 
       const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1);
 
-      queueAudit(req.currentUser!.id, 'AGENT_CREATED', 'User', id, {
+      queueAudit(req.currentUser!.id, 'COMPANY_REPRESENTATIVE_CREATED', 'User', id, {
         companyId: company.id,
         email: normalizedEmail,
       });
@@ -1437,8 +1446,17 @@ function createApp() {
           return;
         }
 
-        const temporaryPassword = generateTemporaryPassword(16);
-        const passwordHash = await hashPasswordAsync(temporaryPassword);
+        const parsed = adminPasswordResetSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({ error: parsed.error.issues[0].message });
+          return;
+        }
+        const policyError = getPasswordPolicyError(parsed.data.password, existing);
+        if (policyError) {
+          res.status(400).json({ error: policyError });
+          return;
+        }
+        const passwordHash = await hashPasswordAsync(parsed.data.password);
 
         await db
           .update(users)
@@ -1454,12 +1472,7 @@ function createApp() {
           email: existing.email,
         });
 
-        res.json({
-          id: existing.id,
-          fullName: existing.fullName,
-          email: existing.email,
-          temporaryPassword,
-        });
+        res.status(204).end();
       } catch (err) {
         console.error('Reset admin password error:', err);
         res.status(500).json({ error: 'Failed to reset admin password' });
@@ -1603,7 +1616,7 @@ function createApp() {
       let companyNameEn: string | null = null;
       let companyNameAr: string | null = null;
 
-      if (existing.role === 'AGENT') {
+      if (existing.role === 'COMPANY_REPRESENTATIVE') {
         const targetCompanyId = parsed.data.companyId ?? existing.companyId;
         if (!targetCompanyId) {
           res.status(400).json({ error: 'Agent accounts must remain assigned to a company' });
@@ -1690,8 +1703,17 @@ function createApp() {
           return;
         }
 
-        const temporaryPassword = generateTemporaryPassword(16);
-        const passwordHash = await hashPasswordAsync(temporaryPassword);
+        const parsed = adminPasswordResetSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({ error: parsed.error.issues[0].message });
+          return;
+        }
+        const policyError = getPasswordPolicyError(parsed.data.password, existing);
+        if (policyError) {
+          res.status(400).json({ error: policyError });
+          return;
+        }
+        const passwordHash = await hashPasswordAsync(parsed.data.password);
 
         await db
           .update(users)
@@ -1708,12 +1730,7 @@ function createApp() {
           role: existing.role,
         });
 
-        res.json({
-          id: existing.id,
-          fullName: existing.fullName,
-          email: existing.email,
-          temporaryPassword,
-        });
+        res.status(204).end();
       } catch (err) {
         console.error('Admin reset password error:', err);
         res.status(500).json({ error: 'Failed to reset user password' });
@@ -1947,16 +1964,14 @@ function createApp() {
           PUBLISHED: 0,
           UNPUBLISHED: 0,
           CONTRACTED: 0,
+          REJECTED: 0,
           recentlyUpdated7d: 0,
         };
         const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
 
         const enrichedForCompletion = scopedWorkerRows.map((w) => {
           counts.total += 1;
-          if (w.status === 'DRAFT') counts.DRAFT += 1;
-          else if (w.status === 'PUBLISHED') counts.PUBLISHED += 1;
-          else if (w.status === 'UNPUBLISHED') counts.UNPUBLISHED += 1;
-          else if (w.status === 'CONTRACTED') counts.CONTRACTED += 1;
+          counts[w.status] += 1;
 
           if (w.updatedAt && new Date(w.updatedAt).getTime() >= sevenDaysAgo) {
             counts.recentlyUpdated7d += 1;
@@ -2195,7 +2210,7 @@ function createApp() {
 
   app.get('/api/workers', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), async (req: AuthRequest, res) => {
     try {
-      const status = typeof req.query.status === 'string' ? req.query.status : '';
+      const status = workerStatusSchema.safeParse(req.query.status);
       const occupation = typeof req.query.occupation === 'string' ? req.query.occupation : '';
       const scope = req.query.scope === 'mine' ? 'mine' : 'all';
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -2204,8 +2219,8 @@ function createApp() {
       if (scope === 'mine') {
         conditions.push(eq(workers.registeredById, req.currentUser!.id));
       }
-      if (status && ['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED'].includes(status)) {
-        conditions.push(eq(workers.status, status as 'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED' | 'CONTRACTED'));
+      if (status.success) {
+        conditions.push(eq(workers.status, status.data));
       }
       if (occupation) {
         conditions.push(eq(workers.occupationCode, occupation));
@@ -2241,6 +2256,7 @@ function createApp() {
             educationCode: workers.educationCode,
             expectedSalarySar: workers.expectedSalarySar,
             experienceYears: workers.experienceYears,
+            previousCountries: workers.previousCountries,
             facePhotoPath: workers.facePhotoPath,
             fullBodyPhotoPath: workers.fullBodyPhotoPath,
             contractedCompanyId: workers.contractedCompanyId,
@@ -2632,11 +2648,12 @@ function createApp() {
     async (req: AuthRequest, res) => {
       try {
         const id = String(req.params.id);
-        const nextStatus = String(req.body?.status || '');
-        if (!['DRAFT', 'PUBLISHED', 'UNPUBLISHED'].includes(nextStatus)) {
+        const status = workerStatusChangeSchema.safeParse(req.body?.status);
+        if (!status.success) {
           res.status(400).json({ error: 'Invalid target status' });
           return;
         }
+        const nextStatus = status.data;
         const [existing] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
         if (!existing) {
           res.status(404).json({ error: 'Worker not found' });
@@ -2652,7 +2669,7 @@ function createApp() {
         await db
           .update(workers)
           .set({
-            status: nextStatus as 'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED',
+            status: nextStatus,
             updatedById: req.currentUser!.id,
             updatedAt: new Date(),
           })
@@ -2728,8 +2745,8 @@ function createApp() {
     }
   );
 
-  // ── AGENT CANDIDATE PORTAL & CV ENGINE ─────────────────────────────────────
-  app.get('/api/agent/overview', requireAuth, requireRole('AGENT'), async (req: AuthRequest, res) => {
+  // ── COMPANY_REPRESENTATIVE CANDIDATE PORTAL & CV ENGINE ─────────────────────────────────────
+  app.get('/api/agent/overview', requireAuth, requireRole('COMPANY_REPRESENTATIVE'), async (req: AuthRequest, res) => {
     try {
       const agentId = req.currentUser!.id;
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
@@ -2818,7 +2835,7 @@ function createApp() {
   app.get(
     '/api/candidates',
     requireAuth,
-    requireRole('AGENT', 'ADMIN', 'EMPLOYEE'),
+    requireRole('COMPANY_REPRESENTATIVE', 'ADMIN', 'EMPLOYEE'),
     async (req, res) => {
       try {
         const searchRaw = String(req.query.search || '').trim();
@@ -2837,7 +2854,7 @@ function createApp() {
         const minExp = req.query.minExp ? Number(req.query.minExp) : null;
 
         // Strict isolation: PUBLISHED only + push filters to SQL
-        const conditions = [eq(workers.status, 'PUBLISHED')];
+        const conditions: ReturnType<typeof eq>[] = [];
         if (occupation) conditions.push(eq(workers.occupationCode, occupation));
         if (nationality) conditions.push(like(workers.nationality, '%' + nationality + '%'));
         if (education) conditions.push(eq(workers.educationCode, education));
@@ -2932,16 +2949,16 @@ function createApp() {
   app.get(
     '/api/candidates/:id',
     requireAuth,
-    requireRole('AGENT', 'ADMIN', 'EMPLOYEE'),
+    requireRole('COMPANY_REPRESENTATIVE', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
         const id = String(req.params.id);
         const requestedComp =
-          req.currentUser!.role !== 'AGENT' && typeof req.query.companyId === 'string'
+          req.currentUser!.role !== 'COMPANY_REPRESENTATIVE' && typeof req.query.companyId === 'string'
             ? req.query.companyId
             : null;
         const knownCompanyId =
-          req.currentUser!.role === 'AGENT' ? req.currentUser!.companyId : requestedComp;
+          req.currentUser!.role === 'COMPANY_REPRESENTATIVE' ? req.currentUser!.companyId : requestedComp;
 
         const [workerRows, companyBundle] = await Promise.all([
           db.select().from(workers).where(eq(workers.id, id)).limit(1),
@@ -2966,14 +2983,11 @@ function createApp() {
           res.status(404).json({ error: 'Candidate not found' });
           return;
         }
-        if (req.currentUser!.role === 'AGENT' && worker.status !== 'PUBLISHED') {
-          res.status(404).json({ error: 'Candidate is not available' });
-          return;
-        }
+
 
         const { company, template } = companyBundle;
 
-        // Strip internal-only phone/address from AGENT responses
+        // Strip internal-only phone/address from COMPANY_REPRESENTATIVE responses
         const safeWorker = {
           id: worker.id,
           workerCode: worker.workerCode,
@@ -3022,7 +3036,7 @@ function createApp() {
   app.post(
     '/api/cv/log',
     requireAuth,
-    requireRole('AGENT', 'ADMIN', 'EMPLOYEE'),
+    requireRole('COMPANY_REPRESENTATIVE', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
         const parsed = cvLogSchema.safeParse(req.body);
@@ -3069,15 +3083,15 @@ function createApp() {
     }
   );
 
-  // ── PRIVATE AGENT CUSTOMER DIRECTORY & CENTRAL WHATSAPP CV SHARING ──────────
-  app.get('/api/whatsapp/status', requireAuth, requireRole('AGENT'), (_req, res) => {
+  // ── PRIVATE COMPANY_REPRESENTATIVE CUSTOMER DIRECTORY & CENTRAL WHATSAPP CV SHARING ──────────
+  app.get('/api/whatsapp/status', requireAuth, requireRole('COMPANY_REPRESENTATIVE'), (_req, res) => {
     res.json(getCentralGatewayStatus());
   });
 
   app.get(
     '/api/whatsapp/customers',
     requireAuth,
-    requireRole('AGENT'),
+    requireRole('COMPANY_REPRESENTATIVE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3134,7 +3148,7 @@ function createApp() {
   app.post(
     '/api/whatsapp/customers',
     requireAuth,
-    requireRole('AGENT'),
+    requireRole('COMPANY_REPRESENTATIVE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3219,7 +3233,7 @@ function createApp() {
           .where(eq(agentCustomers.id, id))
           .limit(1);
 
-        queueAudit(agentId, 'AGENT_CUSTOMER_CREATED', 'AgentCustomer', id, {
+        queueAudit(agentId, 'COMPANY_REPRESENTATIVE_CUSTOMER_CREATED', 'AgentCustomer', id, {
           phoneNumber: normalizedPhone,
           whatsappStatus,
         });
@@ -3242,7 +3256,7 @@ function createApp() {
   app.post(
     '/api/whatsapp/customers/:id/verify',
     requireAuth,
-    requireRole('AGENT'),
+    requireRole('COMPANY_REPRESENTATIVE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3296,7 +3310,7 @@ function createApp() {
           .where(eq(agentCustomers.id, id))
           .limit(1);
 
-        queueAudit(agentId, 'AGENT_CUSTOMER_VERIFIED', 'AgentCustomer', id, {
+        queueAudit(agentId, 'COMPANY_REPRESENTATIVE_CUSTOMER_VERIFIED', 'AgentCustomer', id, {
           whatsappStatus: nextStatus,
         });
 
@@ -3311,7 +3325,7 @@ function createApp() {
   app.delete(
     '/api/whatsapp/customers/:id',
     requireAuth,
-    requireRole('AGENT'),
+    requireRole('COMPANY_REPRESENTATIVE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3332,7 +3346,7 @@ function createApp() {
           .delete(agentCustomers)
           .where(and(eq(agentCustomers.id, id), eq(agentCustomers.agentId, agentId)));
 
-        queueAudit(agentId, 'AGENT_CUSTOMER_DELETED', 'AgentCustomer', id);
+        queueAudit(agentId, 'COMPANY_REPRESENTATIVE_CUSTOMER_DELETED', 'AgentCustomer', id);
         res.json({ ok: true });
       } catch (err) {
         console.error('Delete WhatsApp customer error:', err);
@@ -3344,7 +3358,7 @@ function createApp() {
   app.post(
     '/api/whatsapp/send-cv',
     requireAuth,
-    requireRole('AGENT'),
+    requireRole('COMPANY_REPRESENTATIVE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;

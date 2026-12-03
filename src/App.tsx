@@ -1,3 +1,4 @@
+import { ContractLifecyclePage } from './pages/employee/ContractLifecyclePage';
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -208,11 +209,13 @@ export default function App() {
             }
           />
 
+          <Route path="/employee/contracts" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><ContractLifecyclePage /></RequireRole>} />
+
           {/* Agent Candidate Portal & CV Engine Routes */}
           <Route
             path="/agent"
             element={
-              <RequireRole roles={['AGENT']}>
+              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
                 <AgentOverviewPage />
               </RequireRole>
             }
@@ -220,7 +223,7 @@ export default function App() {
           <Route
             path="/agent/candidates"
             element={
-              <RequireRole roles={['AGENT']}>
+              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
                 <AgentCandidatesPage />
               </RequireRole>
             }
@@ -228,7 +231,7 @@ export default function App() {
           <Route
             path="/agent/candidates/:id"
             element={
-              <RequireRole roles={['AGENT', 'ADMIN', 'EMPLOYEE']}>
+              <RequireRole roles={['COMPANY_REPRESENTATIVE', 'ADMIN', 'EMPLOYEE']}>
                 <AgentCandidateDetailPage />
               </RequireRole>
             }
@@ -236,7 +239,7 @@ export default function App() {
           <Route
             path="/agent/send-cv"
             element={
-              <RequireRole roles={['AGENT']}>
+              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
                 <AgentSendCvPage />
               </RequireRole>
             }
@@ -244,7 +247,7 @@ export default function App() {
           <Route
             path="/agent/customers"
             element={
-              <RequireRole roles={['AGENT']}>
+              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
                 <AgentCustomersPage />
               </RequireRole>
             }
@@ -252,7 +255,7 @@ export default function App() {
           <Route
             path="/dashboard/agent/customers"
             element={
-              <RequireRole roles={['AGENT']}>
+              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
                 <AgentCustomersPage />
               </RequireRole>
             }
@@ -261,7 +264,7 @@ export default function App() {
           <Route
             path="/profile"
             element={
-              <RequireRole roles={['ADMIN', 'EMPLOYEE', 'AGENT']}>
+              <RequireRole roles={['ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE']}>
                 <ProfilePage />
               </RequireRole>
             }

@@ -26,6 +26,7 @@ export const createPool = (): mysql.Pool => {
         enableKeepAlive: true,
         keepAliveInitialDelay: 10000,
         charset: 'utf8mb4',
+        timezone: 'Z',
         ...(cfg.ssl ? { ssl: cfg.ssl } : {}),
       });
     } else {
@@ -41,6 +42,7 @@ export const createPool = (): mysql.Pool => {
         enableKeepAlive: true,
         keepAliveInitialDelay: 10000,
         charset: 'utf8mb4',
+        timezone: 'Z',
         ...(cfg.ssl ? { ssl: cfg.ssl } : {}),
       });
     }

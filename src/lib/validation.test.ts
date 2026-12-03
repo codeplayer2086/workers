@@ -13,25 +13,35 @@ import {
   selfProfileUpdateSchema,
   sendCvWhatsAppSchema,
   workerInputSchema,
+  workerStatusChangeSchema,
+  workerStatusSchema,
 } from './validation';
 
 test('RBAC isolates agents strictly to PUBLISHED workers and blocks internal documents', () => {
-  assert.equal(canUserViewWorker('AGENT', 'PUBLISHED'), true);
-  assert.equal(canUserViewWorker('AGENT', 'DRAFT'), false);
-  assert.equal(canUserViewWorker('AGENT', 'UNPUBLISHED'), false);
-  assert.equal(canUserViewWorker('AGENT', 'CONTRACTED'), false);
+  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'PUBLISHED'), true);
+  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'DRAFT'), true);
+  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'UNPUBLISHED'), true);
+  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'CONTRACTED'), true);
+  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'REJECTED'), true);
 
   assert.equal(canUserViewWorker('EMPLOYEE', 'DRAFT'), true);
   assert.equal(canUserViewWorker('EMPLOYEE', 'CONTRACTED'), true);
   assert.equal(canUserViewWorker('ADMIN', 'UNPUBLISHED'), true);
+  assert.equal(canUserViewWorker('ADMIN', 'REJECTED'), true);
 
-  assert.equal(canUserAccessInternalDocuments('AGENT'), false);
+  assert.equal(canUserAccessInternalDocuments('COMPANY_REPRESENTATIVE'), false);
   assert.equal(canUserAccessInternalDocuments('EMPLOYEE'), true);
   assert.equal(canUserAccessInternalDocuments('ADMIN'), true);
 
-  assert.equal(canUserEditWorkers('AGENT'), false);
+  assert.equal(canUserEditWorkers('COMPANY_REPRESENTATIVE'), false);
   assert.equal(canUserManageCompaniesAndAgents('EMPLOYEE'), false);
   assert.equal(canUserManageCompaniesAndAgents('ADMIN'), true);
+});
+
+test('rejected workers can be filtered and updated through the status endpoint', () => {
+  assert.equal(workerStatusSchema.parse('REJECTED'), 'REJECTED');
+  assert.equal(workerStatusChangeSchema.parse('REJECTED'), 'REJECTED');
+  assert.equal(workerStatusChangeSchema.safeParse('CONTRACTED').success, false);
 });
 
 test('createAgentSchema enforces selecting companyId before agent credentials', () => {

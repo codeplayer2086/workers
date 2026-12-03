@@ -1,3 +1,6 @@
+import { ContractLifecyclePanel } from '../../components/contracts/ContractLifecyclePanel';
+import { CvFormatSelector, useCvLayout } from '../../components/cv/CvFormatSelector';
+import { WorkerVideo } from '../../components/common/WorkerVideo';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -13,6 +16,7 @@ import { DashboardShell } from '../../components/layout/DashboardShell';
 import { CVDocumentA4 } from '../../components/cv/CVDocumentA4';
 import { SendCvWhatsAppModal } from '../../components/cv/SendCvWhatsAppModal';
 import { PrivateImage } from '../../components/common/PrivateImage';
+import { WorkerExperienceBadge } from '../../components/common/WorkerExperienceBadge';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { generateCvExportPayload } from '../../lib/cv-renderer';
@@ -32,6 +36,7 @@ import {
   type CvLang,
 } from '../../lib/cv-dictionary';
 import { triggerBlobDownload } from '../../lib/private-file';
+import { getWorkerExperienceYears } from '../../lib/worker-experience';
 import type { Company, CompanyCvTemplate, WorkerDetail } from '../../types/portal';
 
 function formatDisplayDate(val: string | null | undefined, lang: CvLang): string {
@@ -55,6 +60,7 @@ export function AgentCandidateDetailPage() {
   const [allCompanies, setAllCompanies] = useState<Company[]>([]);
   const [previewCompanyId, setPreviewCompanyId] = useState<string>('');
   const [language, setLanguage] = useState<CvLang>('EN');
+  const [cvLayout, setCvLayout] = useCvLayout();
   const [viewMode, setViewMode] = useState<'PROFILE' | 'CV'>(() => searchParams.get('view') === 'cv' ? 'CV' : 'PROFILE');
   const [enlargedPhoto, setEnlargedPhoto] = useState<{ src: string; label: string } | null>(null);
   const [exporting, setExporting] = useState<'PNG' | 'PDF' | null>(null);
@@ -166,6 +172,7 @@ export function AgentCandidateDetailPage() {
 
   const isAr = language === 'AR';
   const pl = PROFILE_LABELS[language];
+  const experienceYears = candidate ? getWorkerExperienceYears(candidate) : 0;
   const cvl = CV_LABELS[language];
   const age = candidate ? candidate.age ?? calculateAge(candidate.dateOfBirth) : 0;
 
@@ -186,13 +193,13 @@ export function AgentCandidateDetailPage() {
     : '';
 
   const availabilityLabel = candidate
-    ? candidate.status === 'PUBLISHED'
-      ? pl.availableNow
-      : candidate.status === 'CONTRACTED'
-        ? pl.contractedLabel
-        : candidate.status === 'DRAFT'
-          ? pl.draftLabel
-          : pl.unpublishedLabel
+    ? {
+        PUBLISHED: pl.availableNow,
+        CONTRACTED: pl.contractedLabel,
+        DRAFT: pl.draftLabel,
+        UNPUBLISHED: pl.unpublishedLabel,
+        REJECTED: pl.rejectedLabel,
+      }[candidate.status]
     : '';
 
   const visible = template?.visibleFields ?? {
@@ -210,7 +217,7 @@ export function AgentCandidateDetailPage() {
       breadcrumb="Candidate Profile & Dual-Language CV"
       primaryAction={
         <Link
-          to={user?.role === 'AGENT' ? '/agent/candidates' : '/employee/workers'}
+          to={user?.role === 'COMPANY_REPRESENTATIVE' ? '/agent/candidates' : '/employee/workers'}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -282,6 +289,7 @@ export function AgentCandidateDetailPage() {
                 </button>
               </div>
 
+              <CvFormatSelector value={cvLayout} onChange={setCvLayout} />
               {/* Strict EN / AR Profile & CV Language Toggle */}
               <div
                 role="group"
@@ -323,7 +331,7 @@ export function AgentCandidateDetailPage() {
               {!exportError && statusNote && (
                 <span className="text-xs font-medium text-emerald-700">{statusNote}</span>
               )}
-              {user?.role === 'AGENT' && (
+              {user?.role === 'COMPANY_REPRESENTATIVE' && (
                 <button
                   type="button"
                   onClick={() => setWhatsappModalOpen(true)}
@@ -397,9 +405,12 @@ export function AgentCandidateDetailPage() {
                     <h2 className="mt-4 font-display text-xl font-bold text-slate-900">
                       {displayName}
                     </h2>
-                    <p className="mt-1 font-mono-tabular text-xs font-semibold text-sky-700">
-                      {candidate.workerCode}
-                    </p>
+                    <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5">
+                      <p className="font-mono-tabular text-xs font-semibold text-sky-700">
+                        {candidate.workerCode}
+                      </p>
+                      <WorkerExperienceBadge years={experienceYears} language={language} />
+                    </div>
                   </div>
 
                   {/* Quick-Fact Key-Value List */}
@@ -627,8 +638,8 @@ export function AgentCandidateDetailPage() {
                     <div>
                       <dt className="text-xs text-slate-500">{pl.employmentHistory}</dt>
                       <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                        {candidate.experienceYears > 0
-                          ? `${getOccupationLabel(candidate.occupationCode, language)} · ${candidate.experienceYears} ${cvl.yearsLabel}`
+                        {experienceYears > 0
+                          ? `${getOccupationLabel(candidate.occupationCode, language)} · ${experienceYears} ${cvl.yearsLabel}`
                           : cvl.freshCandidate}
                       </dd>
                     </div>
@@ -725,6 +736,7 @@ export function AgentCandidateDetailPage() {
             >
               <div className="mx-auto w-fit">
                 <CVDocumentA4
+                  layout={cvLayout}
                   ref={cvExportRef}
                   candidate={candidate}
                   company={company}
@@ -734,6 +746,8 @@ export function AgentCandidateDetailPage() {
               </div>
             </div>
           )}
+          {(user?.role === 'ADMIN' || user?.role === 'EMPLOYEE') && <ContractLifecyclePanel workerId={candidate.id} />}
+          <WorkerVideo workerId={candidate.id} />
         </div>
       )}
 
@@ -770,7 +784,7 @@ export function AgentCandidateDetailPage() {
         </div>
       )}
       {/* Send CV via WhatsApp Modal */}
-      {candidate && user?.role === 'AGENT' && whatsappModalOpen && (
+      {candidate && user?.role === 'COMPANY_REPRESENTATIVE' && whatsappModalOpen && (
         <SendCvWhatsAppModal
           isOpen={whatsappModalOpen}
           onClose={() => setWhatsappModalOpen(false)}

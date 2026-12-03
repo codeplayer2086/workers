@@ -1,0 +1,50 @@
+import React from 'react';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CVDocumentA4 } from './CVDocumentA4';
+import type { WorkerDetail } from '../../types/portal';
+const candidate = {
+  id:'worker', workerCode:'W001', fullNameEn:'Test Worker', fullNameAr:'عامل', dateOfBirth:'1997-08-15', gender:'FEMALE', nationality:'Bangladeshi', religion:'MUSLIM', maritalStatus:'MARRIED', childrenCount:1, passportNumber:'TEST123', occupationCode:'HOUSE_MAID', educationCode:null, experienceYears:2, previousCountries:[{countryCode:'KSA',years:2}], arabicLevel:'BASIC',englishLevel:'NO', skillsMatrix:{baby_care:'YES',cleaning:'YES'}, phoneNumber:'PRIVATE_PHONE',addressEn:'PRIVATE_ADDRESS', facePhotoPath:null,fullBodyPhotoPath:null,
+} as WorkerDetail;
+for (const layout of ['CV','CV3','BIODATA'] as const) for (const language of ['EN','AR'] as const) {
+  test(`${layout} renders in ${language} without exposing internal contact fields`, () => {
+    const html = renderToStaticMarkup(<CVDocumentA4 candidate={candidate} company={null} template={null} language={language} layout={layout} />);
+    assert.ok(html.includes(`data-cv-layout="${layout}"`));
+    assert.ok(html.includes(language === 'AR' ? 'عامل' : 'Test Worker'));
+    assert.ok(!html.includes('PRIVATE_PHONE'));
+    assert.ok(!html.includes('PRIVATE_ADDRESS'));
+  });
+}
+
+test('reference-specific sections are present without inventing private or uncollected information', () => {
+  const render = (layout: 'CV' | 'CV3' | 'BIODATA') => renderToStaticMarkup(<CVDocumentA4 candidate={candidate} company={null} template={null} language="EN" layout={layout} />);
+  assert.ok(render('CV').includes('Experience (specify locations)'));
+  assert.ok(render('CV3').includes('Contract period'));
+  assert.ok(render('CV3').includes('Place of issue'));
+  const bio = render('BIODATA');
+  assert.ok(bio.includes('Sponsor name'));
+  assert.ok(bio.includes('Write'));
+  assert.ok(bio.includes('Speak'));
+  assert.ok(bio.includes('Conditions'));
+  assert.ok(!bio.includes('PRIVATE_PHONE'));
+  const hidden = renderToStaticMarkup(<CVDocumentA4 candidate={candidate} company={null} template={{showPassportNumber:false,showSalary:false,showBorderAndIqama:false,visibleFields:{height:false,weight:false,children:false,notes:false,education:false,placeOfBirth:false}} as any} language="EN" layout="CV" />);
+  assert.ok(!hidden.includes('TEST123'));
+  assert.ok(!hidden.includes('Passport number'));
+  assert.ok(!hidden.includes('Salary'));
+});
+
+test('all three documents use only the supplied full-width company frame', () => {
+  const company = { id:'company',nameEn:'LEGACY COMPANY TITLE',nameAr:'OLD ARABIC TITLE',logoPath:'/api/files/logos/old-logo.png',cvHeaderPath:'/api/files/headers/frame.png' } as any;
+  const template = { headerTextEn:'LEGACY HEADER TEXT', headerTextAr:'OLD HEADER TEXT' } as any;
+  for (const layout of ['CV','CV3','BIODATA'] as const) {
+    const html = renderToStaticMarkup(<CVDocumentA4 candidate={candidate} company={company} template={template} language="EN" layout={layout} />);
+    assert.ok(html.includes('/api/files/headers/frame.png'));
+    assert.ok(!html.includes('old-logo.png'));
+    assert.ok(!html.includes('LEGACY COMPANY TITLE'));
+    assert.ok(!html.includes('LEGACY HEADER TEXT'));
+    const empty = renderToStaticMarkup(<CVDocumentA4 candidate={candidate} company={{...company,cvHeaderPath:null}} template={template} language="EN" layout={layout} />);
+    assert.ok(!empty.includes('old-logo.png'));
+    assert.ok(!empty.includes('LEGACY COMPANY TITLE'));
+  }
+});

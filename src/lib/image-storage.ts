@@ -6,13 +6,14 @@ import { resolveUploadRoot } from './runtime-config.ts';
 
 const PRIVATE_ROOT = resolveUploadRoot(process.env);
 
-export type PrivateFileBucket = 'face' | 'full' | 'docs' | 'logos';
+export type PrivateFileBucket = 'face' | 'full' | 'docs' | 'logos' | 'headers';
 
 const BUCKET_DIRS: Record<PrivateFileBucket, string> = {
   face: path.join(PRIVATE_ROOT, 'photos', 'face'),
   full: path.join(PRIVATE_ROOT, 'photos', 'full'),
   docs: path.join(PRIVATE_ROOT, 'docs'),
   logos: path.join(PRIVATE_ROOT, 'logos'),
+  headers: path.join(PRIVATE_ROOT, 'headers'),
 };
 
 export function ensurePrivateStorageDirs(): void {

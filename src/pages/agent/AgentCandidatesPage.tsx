@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Download, Eye, LayoutGrid, List, MessageCircle, Search, Send, Users, X } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { PrivateImage } from '../../components/common/PrivateImage';
+import { WorkerExperienceBadge } from '../../components/common/WorkerExperienceBadge';
+import { getWorkerExperienceYears } from '../../lib/worker-experience';
 import { SendCvWhatsAppModal } from '../../components/cv/SendCvWhatsAppModal';
 import { apiFetch } from '../../lib/api';
 import { EDUCATION_LEVELS, OCCUPATIONS, SKILL_LABELS } from '../../lib/cv-dictionary';
@@ -268,6 +270,7 @@ export function AgentCandidateCatalog() {
           <div className={viewMode === 'grid' ? 'grid gap-3 md:grid-cols-2 xl:grid-cols-3' : 'grid gap-2'}>
             {candidates.slice(0, limit).map((c) => {
               const isSelected = selectedWorkerIds.includes(c.id);
+              const experienceYears = getWorkerExperienceYears(c);
               return (
               <article
                 key={c.id}
@@ -298,9 +301,12 @@ export function AgentCandidateCatalog() {
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="font-mono-tabular text-xs font-semibold text-sky-700">
-                          {c.workerCode}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-mono-tabular text-xs font-semibold text-sky-700">
+                            {c.workerCode}
+                          </p>
+                          <WorkerExperienceBadge years={experienceYears} />
+                        </div>
                         <label
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                         >
@@ -327,9 +333,7 @@ export function AgentCandidateCatalog() {
                         </p>
                         {c.educationCode && <p>{EDUCATION_LEVELS[c.educationCode]?.en ?? c.educationCode}</p>}
                         <p className="font-mono-tabular">
-                          {c.experienceYears > 0
-                            ? `${c.experienceYears} yrs GCC / abroad`
-                            : 'Fresh candidate'}
+                          {experienceYears > 0 ? `${experienceYears} yrs GCC / abroad` : 'No experience'}
                         </p>
                         {((c.englishLevel && c.englishLevel !== 'NO') || (c.arabicLevel && c.arabicLevel !== 'NO')) && (
                           <p>{[c.englishLevel && c.englishLevel !== 'NO' && 'English', c.arabicLevel && c.arabicLevel !== 'NO' && 'Arabic'].filter(Boolean).join(', ')}</p>

@@ -1,501 +1,135 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
-  calculateAge,
-  CV_LABELS,
-  getCountryLabel,
-  getEducationLabel,
-  getGenderLabel,
-  getLanguageLevelLabel,
-  getMaritalStatusLabel,
-  getNationalityLabel,
-  getOccupationLabel,
-  getReligionLabel,
-  getSkillValueLabel,
-  SKILL_LABELS,
-  type CvLang,
+  calculateAge, getOccupationLabel, getEducationLabel, getNationalityLabel,
+  getReligionLabel, getMaritalStatusLabel, getLanguageLevelLabel,
+  getCountryLabel, getSkillValueLabel, SKILL_LABELS, type CvLang,
 } from '../../lib/cv-dictionary';
 import type { Company, CompanyCvTemplate, WorkerDetail } from '../../types/portal';
 import { PrivateImage } from '../common/PrivateImage';
+import type { CvLayout } from './CvFormatSelector';
 
-function formatDate(dateVal: string | null | undefined, lang: CvLang): string {
-  if (!dateVal) return '—';
-  const d = new Date(dateVal);
-  if (Number.isNaN(d.getTime())) return '—';
-  if (lang === 'AR') {
-    const yyyy = d.getUTCFullYear();
-    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-    const dd = String(d.getUTCDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-  }
-  return d.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+type Row = [string, string, React.ReactNode];
+interface Props {
+  candidate: WorkerDetail;
+  company: Company | null;
+  template: CompanyCvTemplate | null;
+  language: CvLang;
+  layout?: CvLayout;
 }
 
-export const CVDocumentA4 = React.forwardRef<
-  HTMLDivElement,
-  {
-    candidate: WorkerDetail;
-    company: Company | null;
-    template: CompanyCvTemplate | null;
-    language: CvLang;
-  }
->(function CVDocumentA4({ candidate, company, template, language }, ref) {
-  const isArabic = language === 'AR';
-  const labels = CV_LABELS[language];
-
-  const primaryColor = template?.primaryColor || '#0F172A';
-  const secondaryColor = template?.secondaryColor || '#F1F5F9';
-  const accentColor = template?.accentColor || '#0284C7';
-  const showPassport = template?.showPassportNumber ?? true;
-  const showSalary = template?.showSalary ?? true;
-  const showBorderIqama = template?.showBorderAndIqama ?? true;
-  const visible = template?.visibleFields ?? {
-    height: true,
-    weight: true,
-    children: true,
-    notes: true,
-    education: true,
-    placeOfBirth: true,
+export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVDocumentA4(
+  { candidate: c, company, template, language, layout = 'CV' }, ref,
+) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+    const fit = () => setScale(Math.min(1, 1079 / Math.max(1, content.offsetHeight)));
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [c, company, template, language, layout]);
+  const ar = language === 'AR';
+  const t = (en: string, arabic: string) => ar ? arabic : en;
+  const name = ar ? c.fullNameAr || c.fullNameEn : c.fullNameEn;
+  const date = (value?: string | null) => {
+    if (!value) return '—';
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? '—' : parsed.toISOString().slice(0, 10);
   };
+  const visible = template?.visibleFields;
+  const showPassport = template?.showPassportNumber !== false;
+  const showSalary = template?.showSalary !== false;
+  const border = layout === 'CV' ? '#32b9ef' : '#777';
+  const nationality = getNationalityLabel(c.nationality, c.gender, language);
+  const age = c.age ?? calculateAge(c.dateOfBirth);
+  const salary = c.expectedSalarySar == null ? '—' : `${c.expectedSalarySar} SAR`;
+  const notes = ar ? c.notesAr || c.notesEn : c.notesEn;
+  const occupation = getOccupationLabel(c.occupationCode, language);
+  const rowHeight = layout === 'BIODATA' ? 25 : 27;
+  const cell: React.CSSProperties = { border: `1px solid ${border}`, padding: '4px 5px', overflowWrap: 'anywhere', verticalAlign: 'middle' };
+  const nameRow: Row = ['Full name', 'الاسم الكامل', name];
+  const nationalityRow: Row = ['Nationality', 'الجنسية', nationality];
+  const ageRow: Row = ['Age', 'العمر', age];
+  const heightRow: Row = ['Height', 'الطول', c.heightCm ? `${c.heightCm} cm` : '—'];
+  const weightRow: Row = ['Weight', 'الوزن', c.weightKg ? `${c.weightKg} kg` : '—'];
+  const childrenRow: Row = ['No. of children', 'عدد الأطفال', c.childrenCount];
+  const personal: Row[] = [
+    nationalityRow,
+    ['Religion', 'الديانة', getReligionLabel(c.religion, c.gender, language)],
+    ['Date of birth', 'تاريخ الميلاد', date(c.dateOfBirth)], ageRow,
+    ...(visible?.placeOfBirth !== false ? [['Place of birth', 'مكان الميلاد', ar ? c.placeOfBirthAr || c.placeOfBirthEn : c.placeOfBirthEn] as Row] : []),
+    ['Marital status', 'الحالة الاجتماعية', getMaritalStatusLabel(c.maritalStatus, c.gender, language)],
+    ...(visible?.children !== false ? [childrenRow] : []),
+    ...(visible?.weight !== false ? [weightRow] : []),
+    ...(visible?.height !== false ? [heightRow] : []),
+    ...(visible?.education !== false ? [['Education level', 'المؤهل العلمي', getEducationLabel(c.educationCode, language)] as Row] : []),
+  ];
+  const passportRows: Row[] = showPassport ? [
+    ['Passport number', 'رقم جواز السفر', c.passportNumber],
+    ['Place of issue', 'مكان الإصدار', '—'],
+    ['Date of issue', 'تاريخ الإصدار', date(c.passportIssueDate)],
+    ['Date of expiry', 'تاريخ الانتهاء', date(c.passportExpiryDate)],
+  ] : [];
+  const summary: Row[] = [
+    ['Post applied for', 'الوظيفة', occupation],
+    ...(showSalary ? [['Monthly salary', 'الراتب الشهري', salary] as Row] : []),
+    ['Contract period', 'مدة العقد', '—'], nameRow,
+  ];
+  const languages: Row[] = [
+    ['English', 'الإنجليزية', getLanguageLevelLabel(c.englishLevel, language)],
+    ['Arabic', 'العربية', getLanguageLevelLabel(c.arabicLevel, language)],
+  ];
+  const table = (rows: Row[], ruled = true) => <table style={{ width: '100%', fontSize: 'inherit', fontFamily: 'inherit', borderCollapse: 'collapse', tableLayout: 'fixed' }}><tbody>{rows.map(([en, arabic, value]) => <tr key={en} style={{ height: rowHeight }}>
+    <td style={{ ...cell, border: ruled ? cell.border : 'none', width: '36%', fontWeight: 700 }}>{en}</td>
+    <td style={{ ...cell, border: ruled ? cell.border : 'none', width: '38%', textAlign: layout === 'CV3' ? 'left' : 'center' }}>{value == null || value === '' ? '—' : value}</td>
+    <td dir="rtl" style={{ ...cell, border: ruled ? cell.border : 'none', width: '26%', fontWeight: 700 }}>{arabic}</td>
+  </tr>)}</tbody></table>;
+  const heading = (en: string, arabic: string) => <h3 style={{ margin: 0, minHeight: 23, boxSizing: 'border-box', padding: '4px 6px', borderBottom: `1px solid ${border}`, textAlign: 'center', fontSize: 11, fontWeight: 700 }}>{t(en, arabic)}</h3>;
+  const section = (en: string, arabic: string, body: React.ReactNode) => <section style={{ border: `1px solid ${border}`, borderRadius: layout === 'CV3' ? 9 : 0, overflow: 'hidden' }}>{heading(en, arabic)}{body}</section>;
+  const photo = (src: string | null, height: number, portrait = false) => <div style={{ height, minWidth: 0, boxSizing: 'border-box', border: portrait ? '1px solid #777' : undefined, borderRadius: portrait ? 5 : undefined, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{src ? <PrivateImage src={src} alt={t('Worker photograph', 'صورة العامل')} style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : <span style={{ color: '#888', fontSize: 10 }}>{t('Photo unavailable', 'الصورة غير متوفرة')}</span>}</div>;
+  const passportCopy = (height: number) => <div style={{ height, boxSizing: 'border-box', border: '1px solid #aaa', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#888', fontSize: 10 }}>{t('Passport copy unavailable', 'نسخة جواز السفر غير متوفرة')}</div>;
+  const countryRows = (c.previousCountries || []).map(p => [getCountryLabel(p.countryCode, language), `${p.years} ${t('years', 'سنوات')}`]);
+  const countries = countryRows.length ? countryRows.map(r => r[0]).join(', ') : '—';
+  const periods = countryRows.length ? countryRows.map(r => r[1]).join(', ') : `${c.experienceYears} ${t('years', 'سنوات')}`;
+  const experience = table([['Country', 'الدولة', countries], ['Period', 'المدة', periods], ...(visible?.notes !== false ? [['Note', 'ملاحظة', notes] as Row] : [])]);
+  const skillKeys = ['arabic_cooking', 'baby_care', 'cleaning', 'ironing'];
+  const skillName = (key: string) => SKILL_LABELS.find(s => s.key === key);
+  const skillValue = (key: string) => {
+    const value = c.skillsMatrix?.[key as keyof typeof c.skillsMatrix];
+    return value ? getSkillValueLabel(value, c.gender, language) : '—';
+  };
+  const skills = <table style={{ width: '100%', fontSize: 'inherit', fontFamily: 'inherit', borderCollapse: 'collapse', tableLayout: 'fixed' }}><tbody><tr>{skillKeys.map(key => <th key={key} style={{ ...cell, textAlign: 'center', fontSize: 10 }}>{skillName(key)?.en}<br /><span dir="rtl">{skillName(key)?.ar}</span></th>)}</tr><tr>{skillKeys.map(key => <td key={key} style={{ ...cell, textAlign: 'center' }}>{skillValue(key)}</td>)}</tr></tbody></table>;
+  const header = <header style={{ height: 148.8, marginBottom: 10, width: '100%' }}>
+    {company?.cvHeaderPath && <PrivateImage src={company.cvHeaderPath} alt="Company CV upper frame" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />}
+  </header>;
 
-  const companyName = isArabic
-    ? company?.nameAr || 'الوكالة الدولية للاستقدام'
-    : company?.nameEn || 'International Recruitment Agency';
-
-  const headerSubtitle = isArabic
-    ? template?.headerTextAr || labels.cvTitle
-    : template?.headerTextEn || labels.cvTitle;
-
-  const footerText = isArabic
-    ? template?.footerTextAr || ''
-    : template?.footerTextEn || '';
-
-  const candidateName = isArabic
-    ? candidate.fullNameAr || candidate.fullNameEn
-    : candidate.fullNameEn;
-
-  const placeOfBirth = isArabic
-    ? candidate.placeOfBirthAr || candidate.placeOfBirthEn || '—'
-    : candidate.placeOfBirthEn || '—';
-
-  const notes = isArabic
-    ? candidate.notesAr || candidate.notesEn || ''
-    : candidate.notesEn || '';
-
-  const age = candidate.age ?? calculateAge(candidate.dateOfBirth);
-  const previousCountries = Array.isArray(candidate.previousCountries)
-    ? candidate.previousCountries
-    : [];
-
-  return (
-    <div
-      ref={ref}
-      dir={isArabic ? 'rtl' : 'ltr'}
-      data-testid="cv-a4-document"
-      data-cv-lang={language}
-      style={{ width: '794px', height: '1123px', backgroundColor: '#ffffff' }}
-      className={`relative flex flex-col justify-between overflow-hidden border border-slate-300 text-slate-900 shadow-sm ${
-        isArabic ? 'font-arabic' : ''
-      }`}
-    >
-      {/* Top Branded Header */}
-      <div>
-        <div
-          style={{ backgroundColor: primaryColor }}
-          className="flex items-center justify-between px-7 py-5 text-white"
-        >
-          <div className="flex items-center gap-4">
-            {company?.logoPath && (
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1">
-                <PrivateImage
-                  src={company.logoPath}
-                  alt={companyName}
-                  crossOrigin="anonymous"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-contain"
-                />
-              </div>
-            )}
-            <div>
-              <h2 className="text-xl font-bold leading-tight text-white">{companyName}</h2>
-              <p className="mt-1 text-xs text-slate-200">{headerSubtitle}</p>
-            </div>
-          </div>
-
-          <div className={isArabic ? 'text-left' : 'text-right'}>
-            <p className="text-[11px] uppercase tracking-wide text-slate-300">{labels.refCode}</p>
-            <p className="font-mono-tabular text-base font-bold text-white">
-              {candidate.workerCode}
-            </p>
-            <p
-              style={{ color: '#bae6fd' }}
-              className="mt-0.5 text-xs font-semibold"
-            >
-              {getOccupationLabel(candidate.occupationCode, language)}
-            </p>
-          </div>
-        </div>
-
-        {/* Accent Stripe */}
-        <div style={{ backgroundColor: accentColor, height: '4px' }} />
-
-        {/* Candidate Identity + Face Photo Banner */}
-        <div
-          style={{ backgroundColor: secondaryColor }}
-          className="flex items-center justify-between gap-6 border-b border-slate-200 px-7 py-4"
-        >
-          <div className="grid flex-1 grid-cols-2 gap-x-6 gap-y-2.5 text-sm">
-            <div className="col-span-2">
-              <p className="text-[11px] font-medium text-slate-500">{labels.fullName}</p>
-              <p className="text-xl font-bold text-slate-900">{candidateName}</p>
-            </div>
-
-            <div>
-              <p className="text-[11px] font-medium text-slate-500">{labels.appliedPosition}</p>
-              <p className="font-semibold text-slate-900">
-                {getOccupationLabel(candidate.occupationCode, language)}
-              </p>
-            </div>
-
-            {showSalary && (
-              <div>
-                <p className="text-[11px] font-medium text-slate-500">{labels.monthlySalary}</p>
-                <p className="font-mono-tabular font-bold text-slate-900">
-                  {candidate.expectedSalarySar
-                    ? `${candidate.expectedSalarySar} ${labels.sarPerMonth}`
-                    : labels.negotiable}
-                </p>
-              </div>
-            )}
-
-            <div>
-              <p className="text-[11px] font-medium text-slate-500">{labels.nationality}</p>
-              <p className="font-medium text-slate-800">
-                {getNationalityLabel(candidate.nationality, candidate.gender, language)}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-[11px] font-medium text-slate-500">{labels.religion}</p>
-              <p className="font-medium text-slate-800">
-                {getReligionLabel(candidate.religion, candidate.gender, language)}
-              </p>
-            </div>
-          </div>
-
-          {/* Mandatory Passport Face Photo */}
-          <div className="shrink-0 text-center">
-            <div className="h-[146px] w-[114px] overflow-hidden rounded border border-slate-300 bg-white p-1">
-              {candidate.facePhotoPath ? (
-                <PrivateImage
-                  src={candidate.facePhotoPath}
-                  alt={labels.facePhotoLabel}
-                  crossOrigin="anonymous"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-slate-100 text-[10px] text-slate-400">
-                  {labels.facePhotoLabel}
-                </div>
-              )}
-            </div>
-            <p className="mt-1 text-[10px] font-medium text-slate-500">{labels.facePhotoLabel}</p>
-          </div>
-        </div>
-
-        {/* Main Body: Two-Column Split (Structured Tables + Full-Body Standing Photo) */}
-        <div className="grid grid-cols-12 gap-5 px-7 py-4">
-          {/* Structured Details Tables (8 cols) */}
-          <div className="col-span-8 space-y-4">
-            {/* Personal Details */}
-            <section>
-              <h3
-                style={{ color: primaryColor, borderColor: accentColor }}
-                className="mb-2 border-b pb-1 text-xs font-bold tracking-wide"
-              >
-                {labels.personalDetails}
-              </h3>
-              <table className="w-full border-collapse text-xs">
-                <tbody>
-                  <tr className="border-b border-slate-100">
-                    <td className="w-1/4 py-1.5 font-medium text-slate-500">{labels.dateOfBirth}</td>
-                    <td className="w-1/4 py-1.5 font-mono-tabular font-semibold text-slate-900">
-                      <span dir="ltr" className="inline-block">
-                        {formatDate(candidate.dateOfBirth, language)}
-                      </span>
-                    </td>
-                    <td className="w-1/4 py-1.5 font-medium text-slate-500">{labels.age}</td>
-                    <td className="w-1/4 py-1.5 font-mono-tabular font-semibold text-slate-900">
-                      {age} {labels.yearsOld}
-                    </td>
-                  </tr>
-                  <tr className="border-b border-slate-100">
-                    <td className="py-1.5 font-medium text-slate-500">{labels.gender}</td>
-                    <td className="py-1.5 font-medium text-slate-900">
-                      {getGenderLabel(candidate.gender, language)}
-                    </td>
-                    <td className="py-1.5 font-medium text-slate-500">{labels.maritalStatus}</td>
-                    <td className="py-1.5 font-medium text-slate-900">
-                      {getMaritalStatusLabel(candidate.maritalStatus, candidate.gender, language)}
-                    </td>
-                  </tr>
-                  <tr className="border-b border-slate-100">
-                    {visible.children && (
-                      <>
-                        <td className="py-1.5 font-medium text-slate-500">{labels.children}</td>
-                        <td className="py-1.5 font-mono-tabular font-medium text-slate-900">
-                          {candidate.childrenCount}
-                        </td>
-                      </>
-                    )}
-                    {visible.placeOfBirth && (
-                      <>
-                        <td className="py-1.5 font-medium text-slate-500">{labels.placeOfBirth}</td>
-                        <td className="py-1.5 font-medium text-slate-900">{placeOfBirth}</td>
-                      </>
-                    )}
-                  </tr>
-                  <tr className="border-b border-slate-100">
-                    {visible.height && (
-                      <>
-                        <td className="py-1.5 font-medium text-slate-500">{labels.height}</td>
-                        <td className="py-1.5 font-mono-tabular font-medium text-slate-900">
-                          {candidate.heightCm ? `${candidate.heightCm} ${labels.cm}` : '—'}
-                        </td>
-                      </>
-                    )}
-                    {visible.weight && (
-                      <>
-                        <td className="py-1.5 font-medium text-slate-500">{labels.weight}</td>
-                        <td className="py-1.5 font-mono-tabular font-medium text-slate-900">
-                          {candidate.weightKg ? `${candidate.weightKg} ${labels.kg}` : '—'}
-                        </td>
-                      </>
-                    )}
-                  </tr>
-                  {visible.education && (
-                    <tr>
-                      <td className="py-1.5 font-medium text-slate-500">{labels.education}</td>
-                      <td colSpan={3} className="py-1.5 font-medium text-slate-900">
-                        {getEducationLabel(candidate.educationCode, language)}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </section>
-
-            {/* Passport & GCC History */}
-            <section>
-              <h3
-                style={{ color: primaryColor, borderColor: accentColor }}
-                className="mb-2 border-b pb-1 text-xs font-bold tracking-wide"
-              >
-                {labels.passportDetails}
-              </h3>
-              <table className="w-full border-collapse text-xs">
-                <tbody>
-                  {showPassport && (
-                    <tr className="border-b border-slate-100">
-                      <td className="w-1/4 py-1.5 font-medium text-slate-500">
-                        {labels.passportNumber}
-                      </td>
-                      <td className="w-1/4 py-1.5 font-mono-tabular font-bold text-slate-900">
-                        {candidate.passportNumber}
-                      </td>
-                      <td className="w-1/4 py-1.5 font-medium text-slate-500">{labels.agencyCode}</td>
-                      <td className="w-1/4 py-1.5 font-mono-tabular font-medium text-slate-900">
-                        {candidate.agencyCode}
-                      </td>
-                    </tr>
-                  )}
-                  <tr className="border-b border-slate-100">
-                    <td className="py-1.5 font-medium text-slate-500">
-                      {labels.passportIssueDate}
-                    </td>
-                    <td className="py-1.5 font-mono-tabular font-medium text-slate-900">
-                      <span dir="ltr" className="inline-block">
-                        {formatDate(candidate.passportIssueDate, language)}
-                      </span>
-                    </td>
-                    <td className="py-1.5 font-medium text-slate-500">
-                      {labels.passportExpiryDate}
-                    </td>
-                    <td className="py-1.5 font-mono-tabular font-medium text-slate-900">
-                      <span dir="ltr" className="inline-block">
-                        {formatDate(candidate.passportExpiryDate, language)}
-                      </span>
-                    </td>
-                  </tr>
-                  {showBorderIqama && (
-                    <tr className="border-b border-slate-100">
-                      <td className="py-1.5 font-medium text-slate-500">{labels.borderNumber}</td>
-                      <td className="py-1.5 font-mono-tabular font-medium text-slate-900">
-                        {candidate.borderNumber || '—'}
-                      </td>
-                      <td className="py-1.5 font-medium text-slate-500">{labels.iqamaNumber}</td>
-                      <td className="py-1.5 font-mono-tabular font-medium text-slate-900">
-                        {candidate.iqamaNumber || '—'}
-                      </td>
-                    </tr>
-                  )}
-                  <tr className="border-b border-slate-100">
-                    <td className="py-1.5 font-medium text-slate-500">{labels.experienceYears}</td>
-                    <td colSpan={3} className="py-1.5 font-semibold text-slate-900">
-                      {candidate.experienceYears > 0
-                        ? `${candidate.experienceYears} ${labels.yearsLabel}`
-                        : labels.freshCandidate}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="py-1.5 font-medium text-slate-500">
-                      {labels.previousCountries}
-                    </td>
-                    <td colSpan={3} className="py-1.5 font-medium text-slate-900">
-                      {previousCountries.length > 0
-                        ? previousCountries
-                            .map(
-                              (c) =>
-                                `${getCountryLabel(c.countryCode, language)} (${c.years} ${labels.yearsLabel})`
-                            )
-                            .join(' · ')
-                        : labels.noPreviousAbroad}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </section>
-
-            {/* Language & Domestic Skills Matrix */}
-            <section>
-              <h3
-                style={{ color: primaryColor, borderColor: accentColor }}
-                className="mb-2 border-b pb-1 text-xs font-bold tracking-wide"
-              >
-                {labels.languagesAndSkills}
-              </h3>
-
-              <div className="mb-2.5 grid grid-cols-2 gap-3 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-slate-600">{labels.arabicLanguage}</span>
-                  <span className="font-bold text-slate-900">
-                    {getLanguageLevelLabel(candidate.arabicLevel, language)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-slate-600">{labels.englishLanguage}</span>
-                  <span className="font-bold text-slate-900">
-                    {getLanguageLevelLabel(candidate.englishLevel, language)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-                {SKILL_LABELS.map((skill) => {
-                  const val =
-                    candidate.skillsMatrix?.[skill.key as keyof typeof candidate.skillsMatrix] ??
-                    'NO';
-                  return (
-                    <div
-                      key={skill.key}
-                      className="flex items-center justify-between border-b border-slate-100 py-1"
-                    >
-                      <span className="text-slate-700">{isArabic ? skill.ar : skill.en}</span>
-                      <span
-                        className={`font-semibold ${
-                          val === 'YES'
-                            ? 'text-emerald-700'
-                            : val === 'WILLING'
-                              ? 'text-sky-700'
-                              : 'text-slate-400'
-                        }`}
-                      >
-                        {getSkillValueLabel(val, candidate.gender, language)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* Evaluator Notes */}
-            {visible.notes && notes && (
-              <section>
-                <h3
-                  style={{ color: primaryColor, borderColor: accentColor }}
-                  className="mb-1.5 border-b pb-1 text-xs font-bold tracking-wide"
-                >
-                  {labels.additionalNotes}
-                </h3>
-                <p className="text-xs leading-relaxed text-slate-700">{notes}</p>
-              </section>
-            )}
-          </div>
-
-          {/* Mandatory Full-Body Standing Photo Panel (4 cols) */}
-          <div className="col-span-4 flex flex-col">
-            <div className="flex flex-1 flex-col items-center justify-between rounded border border-slate-300 bg-slate-50 p-2">
-              <div className="h-[465px] w-full overflow-hidden rounded bg-white">
-                {candidate.fullBodyPhotoPath ? (
-                  <PrivateImage
-                    src={candidate.fullBodyPhotoPath}
-                    alt={labels.fullBodyPhotoLabel}
-                    crossOrigin="anonymous"
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover object-top"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-xs text-slate-400">
-                    {labels.fullBodyPhotoLabel}
-                  </div>
-                )}
-              </div>
-              <p className="mt-2 text-center text-[11px] font-semibold text-slate-600">
-                {labels.fullBodyPhotoLabel}
-              </p>
-            </div>
-          </div>
-        </div>
+  const cvPersonal = [personal[1], personal[2], ...(showPassport ? [passportRows[0], passportRows[3]] : []), ...personal.slice(4)];
+  return <div ref={ref} data-testid="cv-a4-document" data-cv-lang={language} data-cv-layout={layout} dir="ltr" style={{ width: 794, height: 1123, overflow: 'hidden', boxSizing: 'border-box', padding: '22px 25px', background: '#fff', color: '#111', fontFamily: layout === 'CV' ? 'Arial, sans-serif' : '"Times New Roman", serif', fontSize: 12, lineHeight: 1.2 }}>
+    <div ref={contentRef} data-cv-content="true" style={{ transform: `scale(${scale})`, transformOrigin: 'top center' }}>
+    {header}
+    {layout === 'CV' ? <>
+      <h2 style={{ textAlign: 'center', fontSize: 20, margin: 0, border: `1px solid ${border}`, padding: 7 }}>{t('Curriculum Vitae', 'السيرة الذاتية')}</h2>
+      {table([nameRow, nationalityRow, ageRow, ...(template?.showBorderAndIqama !== false ? [['Border No.', 'الرقم الحدودي', c.borderNumber], ['Iqama No.', 'رقم الإقامة', c.iqamaNumber]] as Row[] : []), ['Experience (specify locations)', 'الخبرة العملية', c.experienceYears > 0 ? t('YES', 'نعم') : t('NO', 'لا')], ['Agency code', 'رمز المكتب', c.agencyCode]])}
+      <div style={{ display: 'grid', gridTemplateColumns: '60% 40%', marginTop: 10, alignItems: 'stretch' }}><div>{section('PERSONAL INFORMATION', 'المعلومات الشخصية', table(cvPersonal))}{section('LANGUAGE PROFICIENCY', 'اللغات', table(languages))}{showSalary && table([['Salary', 'الراتب', salary]])}</div><div style={{ border: `1px solid ${border}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{photo(c.fullBodyPhotoPath, 455)}</div></div>
+      {section('WORK EXPERIENCE', 'خبرات العمل', experience)}
+    </> : layout === 'CV3' ? <>
+      <div style={{ display: 'grid', gridTemplateColumns: '108px 1fr', gap: 10, border: '1.5px solid #222', borderRadius: 12, padding: 10, marginBottom: 10 }}>{photo(c.facePhotoPath, 130, true)}{table(summary, false)}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, alignItems: 'start' }}>
+        <div style={{ display: 'grid', gap: 10 }}>{section('LANGUAGE KNOWN', 'اللغات', table(languages, false))}{section('PASSPORT DETAILS', 'بيانات الجواز', table(passportRows, false))}{section('WORK EXPERIENCE', 'مهارات العمل', skills)}</div>
+        <div style={{ display: 'grid', gap: 10 }}>{section('PERSONAL INFORMATION', 'المعلومات الشخصية', table(personal, false))}{section('EXPERIENCE', 'الخبرة', <table style={{ width: '100%', fontSize: 'inherit', fontFamily: 'inherit', borderCollapse: 'collapse' }}><tbody><tr><th style={cell}>{t('COUNTRY', 'الدولة')}</th><th style={cell}>{t('PERIOD', 'المدة')}</th></tr>{(countryRows.length ? countryRows : [['—', periods]]).map(([country, period], i) => <tr key={i}><td style={{ ...cell, textAlign: 'center' }}>{country}</td><td style={{ ...cell, textAlign: 'center' }}>{period}</td></tr>)}</tbody></table>)}</div>
       </div>
-
-      {/* Branded Footer */}
-      <footer
-        style={{ backgroundColor: secondaryColor, borderColor: accentColor }}
-        className="border-t-2 px-7 py-3 text-[11px] text-slate-600"
-      >
-        <div className="flex items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <p className="font-semibold text-slate-900">{companyName}</p>
-            {footerText && <p>{footerText}</p>}
-          </div>
-          <div className={`space-y-0.5 ${isArabic ? 'text-left' : 'text-right'}`}>
-            {company?.licenseNumber && (
-              <p className="font-mono-tabular">
-                {labels.licenseLabel}: {company.licenseNumber}
-              </p>
-            )}
-            {(company?.contactPhone || company?.contactEmail) && (
-              <p className="font-mono-tabular">
-                {company.contactPhone && (
-                  <span dir="ltr" className="inline-block">
-                    {company.contactPhone}
-                  </span>
-                )}
-                {company.contactPhone && company.contactEmail ? ' · ' : ''}
-                {company.contactEmail && (
-                  <span dir="ltr" className="inline-block">
-                    {company.contactEmail}
-                  </span>
-                )}
-              </p>
-            )}
-          </div>
-        </div>
-      </footer>
+      <div style={{ marginTop: 12 }}>{section('Passport Copy & Full-length Photo', 'نسخة الجواز والصورة الكاملة', <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, padding: 10 }}>{passportCopy(245)}{photo(c.fullBodyPhotoPath, 245)}</div>)}</div>
+    </> : <>
+      <div style={{ display: 'grid', gridTemplateColumns: '170px 1fr', border: `1px solid ${border}` }}><div style={{ padding: 15 }}>{photo(c.facePhotoPath, 145)}</div>{table([...summary.slice(0, -1), ['Sponsor name', 'الراعي', '—'], ['Mobile No.', 'رقم الجوال', '—'], ['Visa No.', 'رقم التأشيرة', '—'], ...(showPassport ? [passportRows[0]] : [])])}</div>
+      {table([nameRow, ...(visible?.height !== false ? [heightRow] : []), ...(visible?.weight !== false ? [weightRow] : [])])}
+      {section('Details of application', 'تفاصيل الطلب', table(personal.slice(0, 4)))}
+      {table(skillKeys.map(key => [skillName(key)?.en || key, skillName(key)?.ar || key, skillValue(key)] as Row))}
+      <div style={{ display: 'grid', gridTemplateColumns: '48% 52%' }}><div>{visible?.children !== false && table([childrenRow])}{section('Knowledge of language', 'معرفة اللغة', <table style={{ width: '100%', fontSize: 'inherit', fontFamily: 'inherit', borderCollapse: 'collapse' }}><tbody><tr><th style={cell}>{t('Language', 'اللغة')}</th><th style={cell}>{t('Write', 'الكتابة')}</th><th style={cell}>{t('Speak', 'التحدث')}</th></tr>{languages.map(([en, arabic, level]) => <tr key={en}><td style={cell}>{t(en, arabic)}</td><td style={{ ...cell, textAlign: 'center' }}>—</td><td style={{ ...cell, textAlign: 'center' }}>{level}</td></tr>)}</tbody></table>)}{section('Previous experience', 'الخبرة السابقة', experience)}</div><div style={{ padding: 12, border: `1px solid ${border}` }}>{passportCopy(240)}</div></div>
+      <div style={{ border: `1px solid ${border}`, marginTop: 12, padding: 10, textAlign: 'center', minHeight: 18 }}><b>{t('Conditions', 'الشروط')}:</b> —</div>
+    </>}
     </div>
-  );
+  </div>;
 });
