@@ -44,3 +44,37 @@ test('invalid transitions, missing notes, and roles are rejected',()=>{
  for(const action of ['solve','unsolved','add_note'] as const)assert.throws(()=>planLifecycleTransition(problem,action,' ',30,start));
  assert.equal(canManageLifecycle('ADMIN'),true);assert.equal(canManageLifecycle('EMPLOYEE'),true);assert.equal(canManageLifecycle('COMPANY_REPRESENTATIVE'),false);
 });
+
+test('custom contact/deadline dates are normalized to UTC and survive problems',()=>{
+ const custom={contactedAt:'2026-11-01T10:00:00+06:00',countdownDeadline:'2026-12-20T10:00:00+06:00'};
+ const contacted=planLifecycleTransition(pending,'contact','backdated contract',30,start,custom);
+ assert.equal(contacted.contactedAt,'2026-11-01T04:00:00.000Z');
+ assert.equal(contacted.countdownDeadline,'2026-12-20T04:00:00.000Z');
+ const reported=planLifecycleTransition(contacted,'report_problem','problem',90,start);
+ const solved=planLifecycleTransition(reported,'solve','fixed',90,start);
+ assert.equal(solved.contactedAt,contacted.contactedAt);assert.equal(solved.countdownDeadline,contacted.countdownDeadline);
+ assert.throws(()=>planLifecycleTransition(reported,'solve','fixed',90,start,custom));
+});
+test('custom start alone uses configured duration; past deadlines stay expired',()=>{
+ const contacted=planLifecycleTransition(pending,'contact','',30,start,{contactedAt:'2026-10-01T00:00:00Z'});
+ assert.equal(contacted.countdownDeadline,'2026-10-31T00:00:00.000Z');assert.equal(countdown(contacted,start.getTime()).expired,true);
+ const explicit=planLifecycleTransition(pending,'contact','',30,start,{contactedAt:'2026-10-01T00:00:00Z',countdownDeadline:'2026-10-15T00:00:00Z'});
+ assert.equal(countdown(explicit,start.getTime()).expired,true);
+});
+test('invalid, future contact dates, and deadlines on or before contact are rejected',()=>{
+ for(const dates of [
+  {contactedAt:'invalid'}, {contactedAt:'2027-01-01T00:00:00Z'},
+  {contactedAt:'2026-11-01T00:00:00Z',countdownDeadline:'2026-10-01T00:00:00Z'},
+  {contactedAt:'2026-11-01T00:00:00Z',countdownDeadline:'2026-11-01T00:00:00Z'},
+  {countdownDeadline:'invalid'},
+ ]) assert.throws(()=>planLifecycleTransition(pending,'contact','',30,start,dates));
+});
+
+test('assigning a hiring company does not change lifecycle state or countdown dates',()=>{
+ const original=planLifecycleTransition(pending,'contact','',30,start,{contactedAt:'2026-11-01T00:00:00Z'});
+ const updated=planLifecycleTransition(original,'assign_company','',30,start);
+ assert.equal(updated.status,original.status);assert.equal(updated.contactedAt,original.contactedAt);assert.equal(updated.countdownDeadline,original.countdownDeadline);assert.equal(updated.stoppedAt,null);assert.equal(updated.version,original.version+1);
+ const completed=planLifecycleTransition(original,'success','',30,start);
+ const assigned=planLifecycleTransition(completed,'assign_company','',30,start);
+ assert.equal(assigned.stoppedAt,completed.stoppedAt);assert.equal(assigned.status,'successful_contract');
+});

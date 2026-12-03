@@ -1,6 +1,6 @@
 export const LIFECYCLE_STATUSES = ['pending_contact', 'contacted', 'successful_contract', 'problematic_contract', 'return'] as const;
 export type LifecycleStatus = typeof LIFECYCLE_STATUSES[number];
-export type LifecycleAction = 'contact' | 'success' | 'report_problem' | 'add_note' | 'solve' | 'unsolved';
+export type LifecycleAction = 'contact' | 'success' | 'report_problem' | 'add_note' | 'solve' | 'unsolved' | 'assign_company';
 export interface LifecycleState {
   status: LifecycleStatus;
   contactedAt: string | null;
@@ -14,19 +14,26 @@ export class LifecycleError extends Error {
   constructor(message: string, public statusCode = 409) { super(message); }
 }
 export function canManageLifecycle(role: string) { return role === 'ADMIN' || role === 'EMPLOYEE'; }
-export function planLifecycleTransition(state: LifecycleState, action: LifecycleAction, notes: string, days: number, now: Date): LifecycleState {
+export function planLifecycleTransition(state: LifecycleState, action: LifecycleAction, notes: string, days: number, now: Date, customDates: { contactedAt?: string; countdownDeadline?: string } = {}): LifecycleState {
   const allowed: Record<LifecycleAction, LifecycleStatus[]> = {
+    assign_company: [...LIFECYCLE_STATUSES],
     contact: ['pending_contact'], success: ['contacted'], report_problem: ['contacted'],
     add_note: ['problematic_contract'], solve: ['problematic_contract'], unsolved: ['problematic_contract'],
   };
   if (!allowed[action]?.includes(state.status)) throw new LifecycleError('The worker status changed or this action is not allowed. Refresh and try again.');
   if (['report_problem', 'add_note', 'solve', 'unsolved'].includes(action) && !notes.trim()) throw new LifecycleError('Description or resolution notes are required.', 400);
+  if (action !== 'contact' && (customDates.contactedAt || customDates.countdownDeadline)) throw new LifecycleError('Contact dates can only be selected when first marking a worker Contacted.', 400);
   const next = { ...state, version: state.version + 1 };
   const time = now.toISOString();
   if (action === 'contact') {
     if (!Number.isInteger(days) || days < 1 || days > 3650) throw new LifecycleError('Invalid follow-up duration.', 400);
-    next.status = 'contacted'; next.contactedAt = time;
-    next.countdownDeadline = new Date(now.getTime() + days * 86400000).toISOString();
+    const contact = customDates.contactedAt ? new Date(customDates.contactedAt) : now;
+    const deadline = customDates.countdownDeadline ? new Date(customDates.countdownDeadline) : new Date(contact.getTime() + days * 86400000);
+    if (!Number.isFinite(contact.getTime()) || !Number.isFinite(deadline.getTime())) throw new LifecycleError('Enter valid contact and deadline dates.', 400);
+    if (contact.getTime() > now.getTime()) throw new LifecycleError('Contact date cannot be in the future.', 400);
+    if (deadline.getTime() <= contact.getTime()) throw new LifecycleError('Deadline must be after the contact date.', 400);
+    next.status = 'contacted'; next.contactedAt = contact.toISOString();
+    next.countdownDeadline = deadline.toISOString();
   }
   if (action === 'report_problem') next.status = 'problematic_contract';
   if (action === 'solve') next.status = 'contacted';

@@ -208,7 +208,7 @@ export function WorkerEditPage() {
               <p className="text-xs font-medium text-slate-500">Current Lifecycle Status</p>
               <p className="mt-1 font-display text-lg font-bold text-slate-900">
                 {worker.status === 'REJECTED' ? 'Reject' : worker.status}
-                {worker.status === 'CONTRACTED' && contractedCompany && (
+                {contractedCompany && (
                   <span className="ml-2 text-sm font-normal text-slate-600">
                     with {contractedCompany.nameEn}
                   </span>
@@ -355,7 +355,7 @@ export function WorkerEditPage() {
               </div>
             )}
           </section>
-          <ContractLifecyclePanel workerId={worker.id} />
+          <ContractLifecyclePanel workerId={worker.id} onChanged={() => void loadWorker()} />
           <WorkerVideo workerId={worker.id} />
         </div>
       )}

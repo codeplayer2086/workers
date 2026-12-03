@@ -285,10 +285,11 @@ function WorkersDirectory({ params: initialParams }: { params: URLSearchParams }
                     </div>
                   </div>
 
-                  {w.status === 'CONTRACTED' && w.contractedCompanyName && (
-                    <p className="mt-2 truncate rounded-md border border-sky-100 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800">
-                      Hired by: {w.contractedCompanyName}
-                    </p>
+                  {w.contractedCompanyName && (
+                    <div className="mt-4 rounded-xl border-2 border-sky-200 bg-sky-50 px-4 py-3">
+                      <p className="text-sm font-semibold text-sky-700">Hired by</p>
+                      <p className="mt-1 break-words text-lg font-bold leading-snug text-sky-950">{w.contractedCompanyName}</p>
+                    </div>
                   )}
                 </div>
 
@@ -363,8 +364,8 @@ function WorkersDirectory({ params: initialParams }: { params: URLSearchParams }
                       </td>
                       <td className="px-5 py-3 text-xs">
                         <WorkerStatusBadge status={w.status} />
-                        {w.status === 'CONTRACTED' && w.contractedCompanyName && (
-                          <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                        {w.contractedCompanyName && (
+                          <span className="mt-2 block text-sm font-bold text-sky-900">
                             {w.contractedCompanyName}
                           </span>
                         )}

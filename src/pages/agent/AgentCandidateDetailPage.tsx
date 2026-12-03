@@ -368,6 +368,8 @@ export function AgentCandidateDetailPage() {
             </div>
           </div>
 
+          {candidate.contractedCompanyName && <p className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-medium text-sky-900">Hiring company: {candidate.contractedCompanyName}</p>}
+
           {/* MODE 1: Structured 2-Column Candidate Profile Dossier (EN / AR) */}
           {viewMode === 'PROFILE' && (
             <div

@@ -2987,8 +2987,13 @@ function createApp() {
 
         const { company, template } = companyBundle;
 
+        const [hiringCompany] = worker.contractedCompanyId
+          ? await db.select({ name: companies.nameEn }).from(companies).where(eq(companies.id, worker.contractedCompanyId)).limit(1)
+          : [];
         // Strip internal-only phone/address from COMPANY_REPRESENTATIVE responses
         const safeWorker = {
+          contractedCompanyId: worker.contractedCompanyId,
+          contractedCompanyName: hiringCompany?.name || null,
           id: worker.id,
           workerCode: worker.workerCode,
           status: worker.status,

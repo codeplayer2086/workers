@@ -141,6 +141,7 @@ export interface WorkerDetail {
   facePhotoPath: string | null;
   fullBodyPhotoPath: string | null;
   contractedCompanyId?: string | null;
+  contractedCompanyName?: string | null;
   contractedAt?: string | null;
   contractedNotes?: string | null;
 }
