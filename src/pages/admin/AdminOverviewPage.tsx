@@ -1,3 +1,4 @@
+import { WorkerOperationsSummary } from '../../components/contracts/WorkerOperationsSummary';
 import { ContractLifecycleSummary } from '../../components/contracts/ContractLifecycleSummary';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -64,15 +65,15 @@ export function AdminOverviewPage() {
             Register Worker
           </Link>
           <Link
-            to="/admin/agents"
+            to="/admin/companies"
             className="portal-action portal-action-primary"
           >
-            Provision Agent
+            Register Company
           </Link>
         </div>
       }
     >
-      <ContractLifecycleSummary />
+      <WorkerOperationsSummary />
       {loading && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -101,7 +102,7 @@ export function AdminOverviewPage() {
             <DashboardMetric label="Unpublished" value={data.statusCounts.UNPUBLISHED} icon={Clock} tone="amber" to="/employee/workers?status=UNPUBLISHED" />
             <DashboardMetric label="Employees" value={data.employeeCount} icon={UserCheck} tone="violet" to="/admin/employees" />
             <DashboardMetric label="Companies" value={data.companyCount} icon={Building2} tone="cyan" to="/admin/companies" />
-            <DashboardMetric label="Agents" value={data.agentCount} icon={Users} tone="indigo" to="/admin/agents" />
+            <DashboardMetric label="Company Logins" value={data.agentCount} icon={Users} tone="indigo" to="/admin/companies" />
           </section>
 
           <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,.72fr)]">
@@ -159,7 +160,7 @@ export function AdminOverviewPage() {
               { to: '/employee/workers', label: 'Manage Workers', icon: Users },
               { to: '/admin/employees', label: 'Manage Employees', icon: UserCheck },
               { to: '/admin/companies', label: 'Manage Companies', icon: Building2 },
-              { to: '/admin/agents', label: 'Manage Agents', icon: UserCheck },
+              { to: '/admin/companies', label: 'Manage Companies', icon: UserCheck },
             ]} />
           </div>
 
@@ -172,7 +173,7 @@ export function AdminOverviewPage() {
                     Recent Partner CV Exports
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {data.totalDownloads.toLocaleString()} CV downloads recorded across agent accounts.
+                    {data.totalDownloads.toLocaleString()} CV downloads recorded across company accounts.
                   </p>
                 </div>
                 <Link
@@ -194,7 +195,7 @@ export function AdminOverviewPage() {
                       <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                         <th className="px-5 py-3">Worker</th>
                         <th className="px-4 py-3">Saudi Company</th>
-                        <th className="px-4 py-3">Agent</th>
+                        <th className="px-4 py-3">Company</th>
                         <th className="px-4 py-3">Format</th>
                         <th className="px-5 py-3 text-right">Downloaded</th>
                       </tr>
@@ -326,7 +327,7 @@ export function AdminOverviewPage() {
                     Partner Agency Activity
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Active agents, EN/AR CV exports, and contracted hires by company.
+                    Company logins, EN/AR CV exports, and contracted hires by company.
                   </p>
                 </div>
                 <Link
@@ -347,7 +348,7 @@ export function AdminOverviewPage() {
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                         <th className="px-5 py-3">Partner Agency</th>
-                        <th className="px-4 py-3 text-right">Agents</th>
+                        <th className="px-4 py-3 text-right">Company Logins</th>
                         <th className="px-4 py-3 text-right">EN / AR CVs</th>
                         <th className="px-5 py-3 text-right">Hired</th>
                       </tr>

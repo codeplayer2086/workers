@@ -193,3 +193,7 @@ a.portal-metric:hover { box-shadow: inset 0 0 0 1px var(--metric-ink); }
 .portal-completion::-webkit-progress-value { border-radius: 15px; background: #09a668; }
 .portal-completion::-moz-progress-bar { border-radius: 15px; background: #09a668; }
 .portal-metric-number { max-width: 100%; overflow-wrap: anywhere; }
+
+/* Company interface direction applies on every portal route. */
+[dir=rtl].portal-shell .portal-nav a,[dir=rtl].portal-shell .portal-nav button { text-align:right; }
+[dir=rtl].portal-shell .portal-top-account { margin-left:0; margin-right:auto; }

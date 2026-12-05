@@ -1,3 +1,4 @@
+import { workerCoreMissing } from './worker-operations-policy';
 export interface WorkerCompletionInput {
   id: string;
   workerCode: string;
@@ -109,7 +110,7 @@ export function evaluateWorkerCompletion(worker: WorkerCompletionInput): WorkerC
     hasText(worker.fullBodyPhotoPath);
 
   const readyToPublish =
-    worker.status === 'DRAFT' && hasMandatoryPublishCore && completedFields >= 16;
+    worker.status === 'DRAFT' && workerCoreMissing(worker as any).length === 0;
 
   return {
     completedFields,

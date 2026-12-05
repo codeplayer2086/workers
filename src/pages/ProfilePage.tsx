@@ -1,3 +1,4 @@
+import { useCompanyLocale } from '../context/CompanyLocaleContext';
 import { CompanyHeaderUpload } from '../components/cv/CompanyHeaderUpload';
 import React, { useEffect, useState } from 'react';
 import {
@@ -16,6 +17,7 @@ import { apiFetch, setAuthToken } from '../lib/api';
 import { getPasswordPolicyError, MIN_PASSWORD_LENGTH } from '../lib/validation';
 
 export function ProfilePage() {
+  const { t, isAr } = useCompanyLocale();
   const { user, company, refreshSession, logoutAll } = useAuth();
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
@@ -45,7 +47,7 @@ export function ProfilePage() {
         : 'System Administrator'
       : user.role === 'EMPLOYEE'
         ? 'Dhaka Operations Staff'
-        : 'International Partner Agent';
+        : t("Company");
 
   const handleSaveProfileInfo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,7 +63,7 @@ export function ProfilePage() {
         }),
       });
       await refreshSession();
-      setFeedback('Profile name and email updated successfully.');
+      setFeedback(t("Profile name and email updated successfully."));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update profile details');
     } finally {
@@ -83,7 +85,7 @@ export function ProfilePage() {
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError('New password and confirmation do not match.');
+      setError(t("New password and confirmation do not match."));
       return;
     }
 
@@ -103,7 +105,7 @@ export function ProfilePage() {
       await refreshSession();
       setNewPassword('');
       setConfirmPassword('');
-      setFeedback('Your password has been updated. All older sessions have been signed out.');
+      setFeedback(t("Your password has been updated. All older sessions have been signed out."));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update password');
     } finally {
@@ -118,7 +120,7 @@ export function ProfilePage() {
     .join('');
 
   return (
-    <DashboardShell title="My Account Profile" breadcrumb="Account / Profile">
+    <DashboardShell title={t("My Account Profile")} breadcrumb={t("Account / Profile")}>
       <div className="space-y-6">
         {user.isSuperAdmin && (
           <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
@@ -152,7 +154,7 @@ export function ProfilePage() {
                   </span>
                   <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold text-slate-700">
                     <ShieldCheck className="h-3.5 w-3.5 text-sky-600" />
-                    {roleDisplay}
+                    {t(roleDisplay)}
                   </span>
                 </div>
               </div>
@@ -160,7 +162,7 @@ export function ProfilePage() {
 
             <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-              <span>{user.isActive ? 'Active Account' : 'Suspended'}</span>
+              <span>{user.isActive ? t("Active Account") : t("Suspended")}</span>
             </div>
           </div>
 
@@ -180,7 +182,7 @@ export function ProfilePage() {
                   )}
                 </div>
                 <div>
-                  <p className="text-xs font-medium text-slate-500">Assigned Partner Agency</p>
+                  <p className="text-xs font-medium text-slate-500">{t("Assigned Partner Agency")}</p>
                   <p className="font-display text-sm font-semibold text-slate-900">
                     {company.nameEn}
                   </p>
@@ -199,7 +201,7 @@ export function ProfilePage() {
           )}
         </section>
 
-        {user.role === 'COMPANY_REPRESENTATIVE' && company && <CompanyHeaderUpload key={company.id} company={company} onUploaded={() => { void refreshSession(); }} />}
+        {user.role === 'COMPANY' && company && <CompanyHeaderUpload key={company.id} company={company} onUploaded={() => { void refreshSession(); }} />}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Update Name & Email */}
@@ -209,16 +211,12 @@ export function ProfilePage() {
           >
             <div className="flex items-center gap-2 border-b border-slate-100 pb-4">
               <UserIcon className="h-4 w-4 text-sky-600" />
-              <h3 className="font-display text-base font-semibold text-slate-900">
-                Personal Details
-              </h3>
+              <h3 className="font-display text-base font-semibold text-slate-900">{t("Personal Details")}</h3>
             </div>
 
             <div className="mt-4 space-y-4">
               <div>
-                <label htmlFor="profile-full-name" className="block text-xs font-medium text-slate-700">
-                  Full Name *
-                </label>
+                <label htmlFor="profile-full-name" className="block text-xs font-medium text-slate-700">{t("Full Name *")}</label>
                 <input
                   id="profile-full-name"
                   type="text"
@@ -232,9 +230,7 @@ export function ProfilePage() {
               </div>
 
               <div>
-                <label htmlFor="profile-email" className="block text-xs font-medium text-slate-700">
-                  Email Address *
-                </label>
+                <label htmlFor="profile-email" className="block text-xs font-medium text-slate-700">{t("Email Address *")}</label>
                 <input
                   id="profile-email"
                   type="email"
@@ -253,7 +249,7 @@ export function ProfilePage() {
                 disabled={savingInfo || user.isSuperAdmin}
                 className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
               >
-                {savingInfo ? 'Saving Changes...' : 'Save Name & Email'}
+                {savingInfo ? t("Saving Changes...") : t("Save Name & Email")}
               </button>
             </div>
           </form>
@@ -266,9 +262,7 @@ export function ProfilePage() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div className="flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-sky-600" />
-                <h3 className="font-display text-base font-semibold text-slate-900">
-                  Change Password
-                </h3>
+                <h3 className="font-display text-base font-semibold text-slate-900">{t("Change Password")}</h3>
               </div>
               <button
                 type="button"
@@ -276,15 +270,13 @@ export function ProfilePage() {
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
               >
                 {showPasswords ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                <span>{showPasswords ? 'Hide' : 'Show'}</span>
+                <span>{showPasswords ? t("Hide") : t("Show")}</span>
               </button>
             </div>
 
             <div className="mt-4 space-y-4">
               <div>
-                <label htmlFor="profile-new-password" className="block text-xs font-medium text-slate-700">
-                  New Password *
-                </label>
+                <label htmlFor="profile-new-password" className="block text-xs font-medium text-slate-700">{t("New Password *")}</label>
                 <input
                   id="profile-new-password"
                   type={showPasswords ? 'text' : 'password'}
@@ -293,7 +285,7 @@ export function ProfilePage() {
                   disabled={user.isSuperAdmin}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimum 10 characters"
+                  placeholder={t("Minimum 10 characters")}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
                 />
               </div>
@@ -302,9 +294,7 @@ export function ProfilePage() {
                 <label
                   htmlFor="profile-confirm-password"
                   className="block text-xs font-medium text-slate-700"
-                >
-                  Confirm New Password *
-                </label>
+                >{t("Confirm New Password *")}</label>
                 <input
                   id="profile-confirm-password"
                   type={showPasswords ? 'text' : 'password'}
@@ -313,7 +303,7 @@ export function ProfilePage() {
                   disabled={user.isSuperAdmin}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter new password"
+                  placeholder={t("Re-enter new password")}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
                 />
               </div>
@@ -324,15 +314,13 @@ export function ProfilePage() {
                 type="button"
                 onClick={() => void logoutAll()}
                 className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                Sign out all sessions
-              </button>
+              >{t("Sign out all sessions")}</button>
               <button
                 type="submit"
                 disabled={savingPassword || user.isSuperAdmin}
                 className="rounded-lg bg-sky-700 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50 whitespace-nowrap"
               >
-                {savingPassword ? 'Updating Password...' : 'Update Password'}
+                {savingPassword ? t("Updating Password...") : t("Update Password")}
               </button>
             </div>
           </form>

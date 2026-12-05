@@ -291,7 +291,8 @@ export function getCountryLabel(code: string, lang: CvLang): string {
   return lang === 'AR' ? entry.ar : entry.en;
 }
 
-export function calculateAge(dobInput: string | Date, referenceDate: Date = new Date()): number {
+export function calculateAge(dobInput: string | Date | null, referenceDate: Date = new Date()): number {
+  if (!dobInput) return 0;
   const dob = typeof dobInput === 'string' ? new Date(dobInput) : dobInput;
   if (Number.isNaN(dob.getTime())) return 0;
   let age = referenceDate.getUTCFullYear() - dob.getUTCFullYear();

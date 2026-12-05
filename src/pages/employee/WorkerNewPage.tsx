@@ -20,10 +20,7 @@ export function WorkerNewPage() {
     setError(null);
     try {
       // Save initial record as DRAFT first if photos need to be uploaded before publishing
-      const initialStatus =
-        payload.status === 'PUBLISHED' && (photos.faceFile || photos.fullBodyFile)
-          ? 'DRAFT'
-          : payload.status;
+      const initialStatus = 'DRAFT';
 
       const created = await apiFetch<{ id: string }>('/api/workers', {
         method: 'POST',
@@ -46,14 +43,7 @@ export function WorkerNewPage() {
         });
       }
 
-      if (payload.status === 'PUBLISHED' && initialStatus === 'DRAFT') {
-        await apiFetch(`/api/workers/${created.id}/status`, {
-          method: 'POST',
-          body: JSON.stringify({ status: 'PUBLISHED' }),
-        });
-      }
-
-      navigate(`/employee/workers/${created.id}/edit`);
+      navigate(`/employee/workers/${created.id}?tab=status`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create worker');
     } finally {
@@ -68,7 +58,7 @@ export function WorkerNewPage() {
           {error}
         </div>
       )}
-      <WorkerMultiStepForm submitting={submitting} onSubmit={handleSubmit} />
+      <WorkerMultiStepForm saveOnly saveLabel="Register worker" submitting={submitting} onSubmit={handleSubmit} />
     </DashboardShell>
   );
 }

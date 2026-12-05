@@ -1,3 +1,4 @@
+import { assertWorkerDatabaseTarget } from '../lib/worker-database-target.ts';
 import { defineConfig } from 'drizzle-kit';
 import * as dotenv from 'dotenv';
 import { isMysqlConfigured, resolveMysqlConfig } from '../lib/runtime-config.ts';
@@ -10,6 +11,7 @@ if (!isMysqlConfigured(process.env)) {
   );
 }
 
+assertWorkerDatabaseTarget(process.env);
 const cfg = resolveMysqlConfig(process.env);
 
 export default defineConfig({

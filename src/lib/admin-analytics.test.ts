@@ -97,7 +97,7 @@ test('buildOccupationBreakdown and buildCompanyEngagement aggregate supply and p
 
   const engagement = buildCompanyEngagement(
     [{ id: 'c1', nameEn: 'Al-Jazira', country: 'Saudi Arabia', isActive: true }],
-    [{ role: 'COMPANY_REPRESENTATIVE', companyId: 'c1', isActive: true }],
+    [{ role: 'COMPANY', companyId: 'c1', isActive: true }],
     [
       { companyId: 'c1', language: 'EN' },
       { companyId: 'c1', language: 'AR' },

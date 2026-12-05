@@ -3,6 +3,7 @@ build/
 dist/
 coverage/
 private_uploads/
+.local-testing/
 .DS_Store
 *.log
 .env*

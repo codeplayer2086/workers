@@ -1,4 +1,5 @@
-import { ContractLifecyclePanel } from '../../components/contracts/ContractLifecyclePanel';
+import { useCompanyLocale } from '../../context/CompanyLocaleContext';
+import { CompanyWorkerProfile } from '../../components/common/CompanyWorkerProfile';
 import { CvFormatSelector, useCvLayout } from '../../components/cv/CvFormatSelector';
 import { WorkerVideo } from '../../components/common/WorkerVideo';
 import React, { useEffect, useRef, useState } from 'react';
@@ -54,12 +55,15 @@ export function AgentCandidateDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
+  const locale = useCompanyLocale();
+  const { t } = locale;
+  const companyView = user?.role === 'COMPANY';
   const [candidate, setCandidate] = useState<WorkerDetail | null>(null);
   const [company, setCompany] = useState<Company | null>(null);
   const [template, setTemplate] = useState<CompanyCvTemplate | null>(null);
   const [allCompanies, setAllCompanies] = useState<Company[]>([]);
   const [previewCompanyId, setPreviewCompanyId] = useState<string>('');
-  const [language, setLanguage] = useState<CvLang>('EN');
+  const [language] = useState<CvLang>('EN');
   const [cvLayout, setCvLayout] = useCvLayout();
   const [viewMode, setViewMode] = useState<'PROFILE' | 'CV'>(() => searchParams.get('view') === 'cv' ? 'CV' : 'PROFILE');
   const [enlargedPhoto, setEnlargedPhoto] = useState<{ src: string; label: string } | null>(null);
@@ -78,7 +82,7 @@ export function AgentCandidateDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = targetCompId ? `?companyId=${encodeURIComponent(targetCompId)}` : '';
+      const qs = searchParams.get('placement') ? `?placement=${encodeURIComponent(searchParams.get('placement')!)}` : targetCompId ? `?companyId=${encodeURIComponent(targetCompId)}` : '';
       const res = await apiFetch<{
         candidate: WorkerDetail;
         company: Company | null;
@@ -118,6 +122,7 @@ export function AgentCandidateDetailPage() {
         method: 'POST',
         body: JSON.stringify({
           workerId: candidate.id,
+          placementId: candidate.placementId,
           language,
           format,
           companyId: company?.id,
@@ -170,10 +175,11 @@ export function AgentCandidateDetailPage() {
   const handleDownloadPng = () => handleExport('PNG');
   const handleDownloadPdf = () => handleExport('PDF');
 
-  const isAr = language === 'AR';
-  const pl = PROFILE_LABELS[language];
+  const profileLanguage = companyView ? locale.language : language;
+  const isAr = profileLanguage === 'AR';
+  const pl = PROFILE_LABELS[profileLanguage];
   const experienceYears = candidate ? getWorkerExperienceYears(candidate) : 0;
-  const cvl = CV_LABELS[language];
+  const cvl = CV_LABELS[profileLanguage];
   const age = candidate ? candidate.age ?? calculateAge(candidate.dateOfBirth) : 0;
 
   const displayName = candidate
@@ -213,19 +219,20 @@ export function AgentCandidateDetailPage() {
 
   return (
     <DashboardShell
-      title={candidate ? `${displayName} (${candidate.workerCode})` : 'Candidate Profile'}
-      breadcrumb="Candidate Profile & Dual-Language CV"
+      className={companyView ? 'company-profile-page' : undefined}
+      title={candidate ? `${displayName} (${candidate.workerCode})` : t('Candidate Profile')}
+      breadcrumb={t('Candidate Profile & Dual-Language CV')}
       primaryAction={
         <Link
-          to={user?.role === 'COMPANY_REPRESENTATIVE' ? '/agent/candidates' : '/employee/workers'}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+          to={user?.role === 'COMPANY' ? '/agent/candidates' : '/employee/workers'}
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:w-auto"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>{pl.backToDirectory}</span>
         </Link>
       }
     >
-      {loading && <div className="p-8 text-sm text-slate-500">Loading candidate dossier...</div>}
+      {loading && <div className="p-8 text-sm text-slate-500">{t('Loading candidate dossier...')}</div>}
 
       {error && (
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
@@ -234,7 +241,7 @@ export function AgentCandidateDetailPage() {
       )}
 
       {candidate && (
-        <div className="space-y-6">
+        <div className={companyView ? 'company-profile-content' : 'space-y-6'}>
           {/* Staff / Admin Template Switcher */}
           {(user?.role === 'ADMIN' || user?.role === 'EMPLOYEE') && allCompanies.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3">
@@ -289,40 +296,12 @@ export function AgentCandidateDetailPage() {
                 </button>
               </div>
 
-              <CvFormatSelector value={cvLayout} onChange={setCvLayout} />
-              {/* Strict EN / AR Profile & CV Language Toggle */}
-              <div
-                role="group"
-                aria-label="CV Language Switcher"
-                className="inline-flex rounded-lg bg-slate-100 p-1"
-              >
-                <button
-                  type="button"
-                  onClick={() => setLanguage('EN')}
-                  className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    language === 'EN'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  English
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLanguage('AR')}
-                  className={`font-arabic rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    language === 'AR'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  العربية
-                </button>
-              </div>
+              {(!companyView || viewMode === 'CV') && <CvFormatSelector value={cvLayout} onChange={setCvLayout} />}
+
             </div>
 
             {/* Direct PNG / PDF Export Actions */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            {(!companyView || viewMode === 'CV') && <div className="flex flex-wrap items-center gap-2.5">
               {exportError && (
                 <span role="alert" className="text-xs font-medium text-red-600">
                   {exportError}
@@ -331,14 +310,14 @@ export function AgentCandidateDetailPage() {
               {!exportError && statusNote && (
                 <span className="text-xs font-medium text-emerald-700">{statusNote}</span>
               )}
-              {user?.role === 'COMPANY_REPRESENTATIVE' && (
+              {user?.role === 'COMPANY' && (
                 <button
                   type="button"
                   onClick={() => setWhatsappModalOpen(true)}
                   className="inline-flex items-center gap-2 rounded-lg border border-emerald-600 bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
                 >
                   <MessageCircle className="h-4 w-4" />
-                  <span>Send via WhatsApp</span>
+                  <span>{t('Send via WhatsApp')}</span>
                 </button>
               )}
 
@@ -349,7 +328,7 @@ export function AgentCandidateDetailPage() {
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <FileImage className="h-4 w-4 text-sky-600" />
-                <span>{exporting === 'PNG' ? 'Rendering PNG...' : 'Download PNG'}</span>
+                <span>{t(exporting === 'PNG' ? 'Rendering PNG...' : 'Download PNG')}</span>
               </button>
 
               <button
@@ -363,15 +342,16 @@ export function AgentCandidateDetailPage() {
                 ) : (
                   <FileText className="h-4 w-4" />
                 )}
-                <span>{exporting === 'PDF' ? 'Generating PDF...' : 'Download PDF'}</span>
+                <span>{t(exporting === 'PDF' ? 'Generating PDF...' : 'Download PDF')}</span>
               </button>
-            </div>
+            </div>}
           </div>
 
-          {candidate.contractedCompanyName && <p className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-medium text-sky-900">Hiring company: {candidate.contractedCompanyName}</p>}
+          {!companyView && candidate.contractedCompanyName && <p className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-medium text-sky-900">Hiring company: {candidate.contractedCompanyName}</p>}
 
           {/* MODE 1: Structured 2-Column Candidate Profile Dossier (EN / AR) */}
-          {viewMode === 'PROFILE' && (
+          {viewMode === 'PROFILE' && companyView && <CompanyWorkerProfile candidate={candidate} template={template} onPhoto={setEnlargedPhoto} />}
+          {viewMode === 'PROFILE' && !companyView && (
             <div
               dir={isAr ? 'rtl' : 'ltr'}
               className={`grid grid-cols-1 gap-6 lg:grid-cols-12 ${isAr ? 'font-arabic' : ''}`}
@@ -484,7 +464,7 @@ export function AgentCandidateDetailPage() {
                   </dl>
                 </div>
 
-                {/* Mandatory Full-Body Standing Portrait (No Raw Documents for Agents) */}
+                {/* Mandatory Full-Body Standing Portrait (No Raw Documents for Companies) */}
                 {candidate.fullBodyPhotoPath && (
                   <div className="rounded-xl border border-slate-200 bg-white p-5">
                     <div className="mb-3 flex items-center justify-between">
@@ -748,8 +728,7 @@ export function AgentCandidateDetailPage() {
               </div>
             </div>
           )}
-          {(user?.role === 'ADMIN' || user?.role === 'EMPLOYEE') && <ContractLifecyclePanel workerId={candidate.id} />}
-          <WorkerVideo workerId={candidate.id} />
+          {!companyView && <WorkerVideo workerId={candidate.id} readOnly />}
         </div>
       )}
 
@@ -786,14 +765,13 @@ export function AgentCandidateDetailPage() {
         </div>
       )}
       {/* Send CV via WhatsApp Modal */}
-      {candidate && user?.role === 'COMPANY_REPRESENTATIVE' && whatsappModalOpen && (
+      {candidate && user?.role === 'COMPANY' && whatsappModalOpen && (
         <SendCvWhatsAppModal
           isOpen={whatsappModalOpen}
           onClose={() => setWhatsappModalOpen(false)}
           worker={candidate}
           companyOverride={company}
           templateOverride={template}
-          initialLanguage={language}
           onSent={() => {
             setStatusNote(`WhatsApp CV dispatch logged for ${candidate.workerCode}`);
           }}

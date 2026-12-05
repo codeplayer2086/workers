@@ -1,3 +1,4 @@
+import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import { CvFormatSelector, useCvLayout } from '../../components/cv/CvFormatSelector';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -32,6 +33,7 @@ import {
 import type { AgentCustomerItem, WorkerSummary } from '../../types/portal';
 
 export function AgentSendCvPage() {
+  const { t, isAr } = useCompanyLocale();
   const [cvLayout, setCvLayout] = useCvLayout();
   const { user, company, template } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -54,7 +56,7 @@ export function AgentSendCvPage() {
   const [occupationFilter, setOccupationFilter] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
 
-  const [language, setLanguage] = useState<CvLang>('AR');
+  const [language] = useState<CvLang>('EN');
   const [format, setFormat] = useState<'PDF' | 'PNG'>('PDF');
   const [caption, setCaption] = useState('');
   const [copiedCaption, setCopiedCaption] = useState(false);
@@ -112,7 +114,7 @@ export function AgentSendCvPage() {
     if (serialized === current) return;
     const next = new URLSearchParams(searchParams);
     if (serialized) next.set('workers', serialized);
-    else next.delete('workers');
+    else next.delete(t("workers"));
     setSearchParams(next, { replace: true });
   }, [selectedWorkerIds, searchParams, setSearchParams]);
 
@@ -142,7 +144,7 @@ export function AgentSendCvPage() {
     executeDispatch,
   } = useBatchCvDispatch({
     gatewayConfigured,
-    agentName: user?.fullName || 'Agent',
+    agentName: user?.fullName || t("Company"),
     companyId: company?.id,
     companyName: company?.nameEn || 'Recruitment Partner',
     onCompleted: () => {
@@ -230,7 +232,7 @@ export function AgentSendCvPage() {
     if (selectedWorkers.length === 0) return '';
     return buildMultiWorkerWhatsAppCaption({
       customCaption: caption,
-      agentName: user?.fullName || 'Agent',
+      agentName: user?.fullName || t("Company"),
       companyName: company?.nameEn || 'Recruitment Partner',
       workers: selectedWorkers.map((w) => ({
         workerCode: w.workerCode,
@@ -280,17 +282,13 @@ export function AgentSendCvPage() {
 
   return (
     <DashboardShell
-      title="Send Worker CVs to Clients"
-      breadcrumb="Agent / Send CV"
-      description="Select one or more published workers and householder clients to send separate branded CVs."
+      title={t("Send Worker CVs to Clients")}
+      breadcrumb={t("Company / Send CV")}
+      description={t("Select one or more published workers and householder clients to send separate branded CVs.")}
       primaryAction={
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <Link to="/agent/candidates" className="portal-action whitespace-nowrap shrink-0">
-            Browse Workers
-          </Link>
-          <Link to="/agent/customers" className="portal-action whitespace-nowrap shrink-0">
-            My Customers
-          </Link>
+          <Link to="/agent/candidates" className="portal-action whitespace-nowrap shrink-0">{t("Browse Workers")}</Link>
+          <Link to="/agent/customers" className="portal-action whitespace-nowrap shrink-0">{t("My Customers")}</Link>
         </div>
       }
     >
@@ -303,12 +301,8 @@ export function AgentSendCvPage() {
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <div>
-              <p className="font-semibold">Direct WhatsApp Share Mode Active</p>
-              <p className="mt-0.5 text-amber-900">
-                Central automated WhatsApp dispatch is offline. Submitting downloads a separate
-                branded CV file for each selected worker, copies your signed summary greeting, and
-                provides <span className="font-semibold">Open WhatsApp</span> chat links per client.
-              </p>
+              <p className="font-semibold">{t("Direct WhatsApp Share Mode Active")}</p>
+              <p className="mt-0.5 text-amber-900">{t("Central automated WhatsApp dispatch is offline. Submitting downloads a separate branded CV file for each selected worker, copies your signed summary greeting, and provides")}<span className="font-semibold">{t("Open WhatsApp")}</span>{t("chat links per client.")}</p>
             </div>
           </div>
         )}
@@ -341,11 +335,9 @@ export function AgentSendCvPage() {
                 <div>
                   <h2 className="portal-panel-heading">
                     <Users className="h-4 w-4" aria-hidden="true" />
-                    <span>1. Select Workers</span>
+                    <span>{t("1. Select Workers")}</span>
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Each chosen candidate generates a separate branded CV attachment.
-                  </p>
+                  <p className="mt-0.5 text-xs text-slate-500">{t("Each chosen candidate generates a separate branded CV attachment.")}</p>
                 </div>
                 <div className="flex items-center gap-3 text-xs">
                   <span className="font-mono-tabular font-semibold text-slate-800">
@@ -356,18 +348,14 @@ export function AgentSendCvPage() {
                       type="button"
                       onClick={selectAllVisibleWorkers}
                       className="font-semibold text-sky-700 hover:underline whitespace-nowrap"
-                    >
-                      Select visible
-                    </button>
+                    >{t("Select visible")}</button>
                   )}
                   {selectedWorkerIds.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setSelectedWorkerIds([])}
                       className="font-semibold text-slate-500 hover:text-slate-800 whitespace-nowrap"
-                    >
-                      Clear
-                    </button>
+                    >{t("Clear")}</button>
                   )}
                 </div>
               </div>
@@ -403,8 +391,8 @@ export function AgentSendCvPage() {
                     type="text"
                     value={workerSearch}
                     onChange={(e) => setWorkerSearch(e.target.value)}
-                    placeholder="Search worker name, code, or occupation..."
-                    aria-label="Search published workers"
+                    placeholder={t("Search worker name, code, or occupation...")}
+                    aria-label={t("Search published workers")}
                     className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs text-slate-900"
                   />
                 </div>
@@ -412,13 +400,13 @@ export function AgentSendCvPage() {
                   <select
                     value={occupationFilter}
                     onChange={(e) => setOccupationFilter(e.target.value)}
-                    aria-label="Filter workers by occupation"
+                    aria-label={t("Filter workers by occupation")}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                   >
-                    <option value="">All Occupations</option>
+                    <option value="">{t("All Occupations")}</option>
                     {Object.entries(OCCUPATIONS).map(([code, labels]) => (
                       <option key={code} value={code}>
-                        {labels.en}
+                        {isAr ? labels.ar : labels.en}
                       </option>
                     ))}
                   </select>
@@ -436,9 +424,7 @@ export function AgentSendCvPage() {
                   ))}
                 </div>
               ) : filteredWorkers.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  No published workers match your search criteria.
-                </div>
+                <div className="p-8 text-center text-xs text-slate-500">{t("No published workers match your search criteria.")}</div>
               ) : (
                 <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
                   {filteredWorkers.map((w) => {
@@ -484,7 +470,7 @@ export function AgentSendCvPage() {
                               {OCCUPATIONS[w.occupationCode]?.en || w.occupationCode} ·{' '}
                               <span className="font-mono-tabular">Age {w.age}</span> ·{' '}
                               <span className="font-mono-tabular">
-                                {w.experienceYears > 0 ? `${w.experienceYears} yrs exp` : 'Fresh'}
+                                {w.experienceYears > 0 ? `${w.experienceYears} yrs exp` : t("Fresh")}
                               </span>
                             </span>
                           </span>
@@ -510,14 +496,14 @@ export function AgentSendCvPage() {
                     <span>
                       2.{' '}
                       {gatewayConfigured
-                        ? 'Select Verified Client Recipients'
-                        : 'Select Client Recipients'}
+                        ? t("Select Verified Client Recipients")
+                        : t("Select Client Recipients")}
                     </span>
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
                     {gatewayConfigured
-                      ? 'Verified householders receive all selected CV files automatically.'
-                      : 'Choose clients to generate direct WhatsApp links for.'}
+                      ? t("Verified householders receive all selected CV files automatically.")
+                      : t("Choose clients to generate direct WhatsApp links for.")}
                   </p>
                 </div>
                 <div className="flex items-center gap-3 text-xs">
@@ -529,18 +515,14 @@ export function AgentSendCvPage() {
                       type="button"
                       onClick={selectAllVisibleCustomers}
                       className="font-semibold text-sky-700 hover:underline whitespace-nowrap"
-                    >
-                      Select visible
-                    </button>
+                    >{t("Select visible")}</button>
                   )}
                   {selectedCustomerIds.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setSelectedCustomerIds([])}
                       className="font-semibold text-slate-500 hover:text-slate-800 whitespace-nowrap"
-                    >
-                      Clear
-                    </button>
+                    >{t("Clear")}</button>
                   )}
                 </div>
               </div>
@@ -559,20 +541,18 @@ export function AgentSendCvPage() {
                 <div className="p-6 text-xs text-slate-600">
                   <p className="font-semibold text-slate-900">
                     {gatewayConfigured
-                      ? 'No WhatsApp-verified householders in your directory yet.'
-                      : 'No eligible householders in your directory yet.'}
+                      ? t("No WhatsApp-verified householders in your directory yet.")
+                      : t("No eligible householders in your directory yet.")}
                   </p>
                   <p className="mt-1">
                     {gatewayConfigured
-                      ? 'Add or verify householder numbers in My Customers before sending automated CVs.'
-                      : 'Add householder contacts in My Customers to share worker CVs via WhatsApp.'}
+                      ? t("Add or verify householder numbers in My Customers before sending automated CVs.")
+                      : t("Add householder contacts in My Customers to share worker CVs via WhatsApp.")}
                   </p>
                   <Link
                     to="/agent/customers"
                     className="portal-action portal-action-primary mt-3 whitespace-nowrap shrink-0"
-                  >
-                    Manage My Customers
-                  </Link>
+                  >{t("Manage My Customers")}</Link>
                 </div>
               ) : (
                 <>
@@ -583,17 +563,15 @@ export function AgentSendCvPage() {
                         type="text"
                         value={customerSearch}
                         onChange={(e) => setCustomerSearch(e.target.value)}
-                        placeholder="Filter householders by name, phone, or notes..."
-                        aria-label="Search client recipients"
+                        placeholder={t("Filter householders by name, phone, or notes...")}
+                        aria-label={t("Search client recipients")}
                         className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs text-slate-900"
                       />
                     </div>
                   </div>
                   <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto">
                     {filteredEligibleCustomers.length === 0 ? (
-                      <p className="p-6 text-center text-xs text-slate-500">
-                        No matching householders found.
-                      </p>
+                      <p className="p-6 text-center text-xs text-slate-500">{t("No matching householders found.")}</p>
                     ) : (
                       filteredEligibleCustomers.map((c) => {
                         const checked = selectedCustomerIds.includes(c.id);
@@ -623,14 +601,10 @@ export function AgentSendCvPage() {
                             </span>
                             {c.whatsappStatus === 'VERIFIED' ? (
                               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Verified
-                              </span>
+                                <CheckCircle2 className="h-3.5 w-3.5" />{t("Verified")}</span>
                             ) : (
                               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-amber-700 whitespace-nowrap">
-                                <AlertCircle className="h-3.5 w-3.5" />
-                                Unverified
-                              </span>
+                                <AlertCircle className="h-3.5 w-3.5" />{t("Unverified")}</span>
                             )}
                           </label>
                         );
@@ -648,54 +622,20 @@ export function AgentSendCvPage() {
               <div className="border-b border-slate-100 pb-3">
                 <h2 className="portal-panel-heading">
                   <Send className="h-4 w-4" aria-hidden="true" />
-                  <span>3. CV Package &amp; Dispatch</span>
+                  <span>{t("3. CV Package & Dispatch")}</span>
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   Branded for {company?.nameEn || 'your agency'} · Separate CV file per worker.
                 </p>
               </div>
 
-              {/* Language & Format Controls */}
+              {/* Bilingual document format controls */}
               <div className="grid grid-cols-1 gap-3">
-                <div>
-                  <span className="block text-xs font-semibold text-slate-700">CV Language</span>
+<div>
+                  <span className="block text-xs font-semibold text-slate-700">{t("Attachment Format")}</span>
                   <div
                     role="group"
-                    aria-label="Send CV Language"
-                    className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setLanguage('EN')}
-                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        language === 'EN'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      English (EN)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLanguage('AR')}
-                      className={`font-arabic rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        language === 'AR'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <span dir="rtl">العربية</span> <span dir="ltr">(AR)</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <span className="block text-xs font-semibold text-slate-700">
-                    Attachment Format
-                  </span>
-                  <div
-                    role="group"
-                    aria-label="Send CV Format"
+                    aria-label={t("Send CV Format")}
                     className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1"
                   >
                     <button
@@ -706,9 +646,7 @@ export function AgentSendCvPage() {
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
-                    >
-                      PDF Document
-                    </button>
+                    >{t("PDF Document")}</button>
                     <button
                       type="button"
                       onClick={() => setFormat('PNG')}
@@ -717,9 +655,7 @@ export function AgentSendCvPage() {
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
-                    >
-                      PNG Image
-                    </button>
+                    >{t("PNG Image")}</button>
                   </div>
                 </div>
               </div>
@@ -729,21 +665,19 @@ export function AgentSendCvPage() {
                 <label
                   htmlFor="send-cv-caption"
                   className="block text-xs font-semibold text-slate-700"
-                >
-                  Greeting Message (Optional)
-                </label>
+                >{t("Greeting Message (Optional)")}</label>
                 <textarea
                   id="send-cv-caption"
                   rows={2}
                   value={caption}
                   onChange={(e) => setCaption(e.target.value)}
-                  placeholder="Write a note for the family (leave blank for standard greeting)..."
+                  placeholder={t("Write a note for the family (leave blank for standard greeting)...")}
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
                 />
                 {previewSignedCaption && (
                   <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="font-semibold text-slate-700">WhatsApp Caption Preview</p>
+                      <p className="font-semibold text-slate-700">{t("WhatsApp Caption Preview")}</p>
                       <button
                         type="button"
                         onClick={handleCopyCaption}
@@ -752,12 +686,12 @@ export function AgentSendCvPage() {
                         {copiedCaption ? (
                           <>
                             <Check className="h-3 w-3 text-emerald-600" />
-                            <span>Copied</span>
+                            <span>{t("Copied")}</span>
                           </>
                         ) : (
                           <>
                             <Copy className="h-3 w-3" />
-                            <span>Copy text</span>
+                            <span>{t("Copy text")}</span>
                           </>
                         )}
                       </button>
@@ -777,13 +711,13 @@ export function AgentSendCvPage() {
               {/* Delivery Matrix Counters */}
               <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
                 <div>
-                  <span className="text-slate-500">Workers Selected</span>
+                  <span className="text-slate-500">{t("Workers Selected")}</span>
                   <p className="font-mono-tabular mt-0.5 text-base font-bold text-slate-900">
                     {selectedWorkers.length}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Clients Selected</span>
+                  <span className="text-slate-500">{t("Clients Selected")}</span>
                   <p className="font-mono-tabular mt-0.5 text-base font-bold text-slate-900">
                     {selectedCustomers.length}
                   </p>
@@ -792,13 +726,11 @@ export function AgentSendCvPage() {
                   <span className="text-slate-500">CV Files ({format})</span>
                   <p className="font-mono-tabular mt-0.5 text-sm font-semibold text-slate-800">
                     {selectedWorkers.length}{' '}
-                    <span className="font-sans text-[11px] font-normal text-slate-500">
-                      (1 per worker)
-                    </span>
+                    <span className="font-sans text-[11px] font-normal text-slate-500">{t("(1 per worker)")}</span>
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Total Deliveries</span>
+                  <span className="text-slate-500">{t("Total Deliveries")}</span>
                   <p className="font-mono-tabular mt-0.5 text-sm font-semibold text-sky-700">
                     {totalDeliveries}
                   </p>
@@ -815,10 +747,10 @@ export function AgentSendCvPage() {
                   <div className="flex items-center justify-between gap-2 font-semibold">
                     <span>
                       {progress.phase === 'sending'
-                        ? 'Sending'
+                        ? t("Sending")
                         : progress.phase === 'downloading'
-                          ? 'Downloading'
-                          : 'Preparing'}{' '}
+                          ? t("Downloading")
+                          : t("Preparing")}{' '}
                       worker {progress.current} of {progress.total}
                     </span>
                     <span className="font-mono-tabular">{progress.workerCode}</span>
@@ -859,9 +791,9 @@ export function AgentSendCvPage() {
                     <Send className="h-4 w-4" />
                     <span>
                       Send {selectedWorkers.length || 0}{' '}
-                      {selectedWorkers.length === 1 ? 'CV' : 'CVs'} ({format} · {language}) to{' '}
+                      {selectedWorkers.length === 1 ? 'CV' : t("CVs")} ({format} · {language}) to{' '}
                       {selectedCustomers.length || 0}{' '}
-                      {selectedCustomers.length === 1 ? 'Client' : 'Clients'}
+                      {selectedCustomers.length === 1 ? t("Client") : t("Clients")}
                     </span>
                   </>
                 ) : (
@@ -869,7 +801,7 @@ export function AgentSendCvPage() {
                     <Download className="h-4 w-4" />
                     <span>
                       Download {selectedWorkers.length || 0}{' '}
-                      {selectedWorkers.length === 1 ? 'CV' : 'CVs'} &amp; Open WhatsApp (
+                      {selectedWorkers.length === 1 ? 'CV' : t("CVs")} &amp; Open WhatsApp (
                       {selectedCustomers.length || 0})
                     </span>
                   </>

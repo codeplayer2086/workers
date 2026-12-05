@@ -13,7 +13,7 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const redirectForRole = (role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY_REPRESENTATIVE') => {
+  const redirectForRole = (role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY') => {
     if (role === 'ADMIN') navigate('/admin');
     else if (role === 'EMPLOYEE') navigate('/employee');
     else navigate('/agent');
@@ -40,7 +40,7 @@ export function LoginPage() {
         <div>
           <div className="flex items-center gap-3">
             <Building2 className="h-6 w-6 text-sky-400" />
-            <span className="font-display text-xl font-bold tracking-tight">Maktab Placement</span>
+            <span className="font-display text-xl font-bold tracking-tight">Mother Overseas</span>
           </div>
           <p className="mt-2 text-sm text-slate-400">
             Bangladesh-to-GCC International Recruitment & Candidate Dossier System
@@ -68,7 +68,7 @@ export function LoginPage() {
             </div>
             <div>
               <p className="font-mono-tabular text-2xl font-bold text-white">3 Roles</p>
-              <p className="mt-1 text-xs text-slate-400">Strict Admin, Staff & Agent isolation</p>
+              <p className="mt-1 text-xs text-slate-400">Admin, Employee & Company access</p>
             </div>
           </div>
         </div>
@@ -84,7 +84,7 @@ export function LoginPage() {
           <div>
             <div className="mb-2 flex items-center gap-2 text-sky-700 lg:hidden">
               <Building2 className="h-5 w-5" />
-              <span className="font-display text-lg font-bold text-slate-900">Maktab Placement</span>
+              <span className="font-display text-lg font-bold text-slate-900">Mother Overseas</span>
             </div>
             <h2 className="font-display text-2xl font-bold text-slate-900">Portal Sign In</h2>
             <p className="mt-1 text-sm text-slate-600">

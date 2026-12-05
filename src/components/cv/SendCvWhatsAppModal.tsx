@@ -1,3 +1,4 @@
+import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import { CvFormatSelector, useCvLayout } from './CvFormatSelector';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -39,7 +40,6 @@ interface SendCvWhatsAppModalProps {
   preselectedWorkerIds?: string[];
   companyOverride?: Company | null;
   templateOverride?: CompanyCvTemplate | null;
-  initialLanguage?: CvLang;
   preselectedCustomerIds?: string[];
   onSent?: () => void;
 }
@@ -51,10 +51,10 @@ export function SendCvWhatsAppModal({
   preselectedWorkerIds = [],
   companyOverride = null,
   templateOverride = null,
-  initialLanguage = 'AR',
   preselectedCustomerIds = [],
   onSent,
 }: SendCvWhatsAppModalProps) {
+  const { t } = useCompanyLocale();
   const [cvLayout, setCvLayout] = useCvLayout();
   const { user, company: authCompany, template: authTemplate } = useAuth();
   const effectiveCompany = companyOverride ?? authCompany;
@@ -74,7 +74,7 @@ export function SendCvWhatsAppModal({
 
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>(preselectedCustomerIds);
   const [customerSearch, setCustomerSearch] = useState('');
-  const [language, setLanguage] = useState<CvLang>(initialLanguage);
+  const [language] = useState<CvLang>('EN');
   const [format, setFormat] = useState<'PDF' | 'PNG'>('PDF');
   const [caption, setCaption] = useState('');
   const [copiedCaption, setCopiedCaption] = useState(false);
@@ -96,7 +96,7 @@ export function SendCvWhatsAppModal({
     resetOutputs,
   } = useBatchCvDispatch({
     gatewayConfigured,
-    agentName: user?.fullName || 'Agent',
+    agentName: user?.fullName || t("Company"),
     companyId: effectiveCompany?.id,
     companyName: effectiveCompany?.nameEn || 'Recruitment Partner',
     onCompleted: onSent,
@@ -129,7 +129,6 @@ export function SendCvWhatsAppModal({
     if (!isOpen) return;
     resetOutputs();
     setCopiedCaption(false);
-    setLanguage(initialLanguage);
     setSelectedCustomerIds(preselectedCustomerIds);
     setWorkerSearch('');
     setCustomerSearch('');
@@ -273,7 +272,7 @@ export function SendCvWhatsAppModal({
     if (activeWorkersList.length === 0) return '';
     return buildMultiWorkerWhatsAppCaption({
       customCaption: caption,
-      agentName: user?.fullName || 'Agent',
+      agentName: user?.fullName || t("Company"),
       companyName: effectiveCompany?.nameEn || 'Recruitment Partner',
       workers: activeWorkersList.map((w) => ({
         workerCode: w.workerCode,
@@ -325,7 +324,7 @@ export function SendCvWhatsAppModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Send Branded CV via WhatsApp"
+      aria-label={t("Send Branded CV via WhatsApp")}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4"
       onClick={onClose}
     >
@@ -339,9 +338,7 @@ export function SendCvWhatsAppModal({
           <div className="flex items-center gap-2.5">
             <MessageCircle className="h-5 w-5 text-emerald-600" />
             <div>
-              <h2 className="font-display text-base font-bold text-slate-900">
-                Send Branded CV via WhatsApp
-              </h2>
+              <h2 className="font-display text-base font-bold text-slate-900">{t("Send Branded CV via WhatsApp")}</h2>
               <p className="text-xs text-slate-500">
                 {gatewayConfigured
                   ? `Dispatched via platform central sender on behalf of ${effectiveCompany?.nameEn || 'your agency'}`
@@ -369,13 +366,10 @@ export function SendCvWhatsAppModal({
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                 <div>
-                  <p className="font-semibold">Direct WhatsApp Share Mode Active</p>
+                  <p className="font-semibold">{t("Direct WhatsApp Share Mode Active")}</p>
                   <p className="mt-0.5">
                     Central automated dispatch is currently offline. Click{' '}
-                    <span className="font-semibold">Download &amp; Open WhatsApp</span> below to save
-                    a separate branded CV file per candidate and open your householder&apos;s
-                    WhatsApp chat with the signed greeting pre-filled.
-                  </p>
+                    <span className="font-semibold">{t("Download & Open WhatsApp")}</span>{t("below to save a separate branded CV file per candidate and open your householder's WhatsApp chat with the signed greeting pre-filled.")}</p>
                 </div>
               </div>
             )}
@@ -401,7 +395,7 @@ export function SendCvWhatsAppModal({
             {worker && !multiWorkerMode ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
                 <div>
-                  <p className="text-xs text-slate-500">Selected Candidate</p>
+                  <p className="text-xs text-slate-500">{t("Selected Candidate")}</p>
                   <p className="text-sm font-bold text-slate-900">
                     {worker.fullNameEn}{' '}
                     <span className="font-mono-tabular text-xs font-semibold text-sky-700">
@@ -417,9 +411,7 @@ export function SendCvWhatsAppModal({
                     type="button"
                     onClick={handleEnableMultiWorkerMode}
                     className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    + Select more CVs
-                  </button>
+                  >{t("+ Select more CVs")}</button>
                 </div>
               </div>
             ) : (
@@ -435,17 +427,13 @@ export function SendCvWhatsAppModal({
                           type="button"
                           onClick={selectAllVisibleWorkers}
                           className="font-medium text-sky-700 hover:underline"
-                        >
-                          Select visible
-                        </button>
+                        >{t("Select visible")}</button>
                         {selectedWorkerIds.length > 0 && (
                           <button
                             type="button"
                             onClick={clearWorkerSelection}
                             className="font-medium text-slate-500 hover:text-slate-800"
-                          >
-                            Clear
-                          </button>
+                          >{t("Clear")}</button>
                         )}
                       </>
                     )}
@@ -453,9 +441,7 @@ export function SendCvWhatsAppModal({
                       to="/agent/send-cv"
                       onClick={onClose}
                       className="font-semibold text-sky-700 hover:underline whitespace-nowrap"
-                    >
-                      Open full workspace
-                    </Link>
+                    >{t("Open full workspace")}</Link>
                   </div>
                 </div>
                 {activeWorkersList.length > 0 && (
@@ -494,13 +480,9 @@ export function SendCvWhatsAppModal({
                   </div>
                   <div className="max-h-40 divide-y divide-slate-100 overflow-y-auto">
                     {loadingWorkers ? (
-                      <p className="py-3 text-center text-xs text-slate-500">
-                        Loading published candidates...
-                      </p>
+                      <p className="py-3 text-center text-xs text-slate-500">{t("Loading published candidates...")}</p>
                     ) : filteredPublishedWorkers.length === 0 ? (
-                      <p className="py-3 text-center text-xs text-slate-500">
-                        No published candidates found.
-                      </p>
+                      <p className="py-3 text-center text-xs text-slate-500">{t("No published candidates found.")}</p>
                     ) : (
                       filteredPublishedWorkers.map((w) => {
                         const checked = selectedWorkerIds.includes(w.id);
@@ -534,44 +516,10 @@ export function SendCvWhatsAppModal({
               </div>
             )}
 
-            {/* Language & File Format Controls */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <span className="block text-xs font-semibold text-slate-700">CV Language</span>
-                <div
-                  role="group"
-                  aria-label="WhatsApp CV Language"
-                  className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setLanguage('EN')}
-                    className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      language === 'EN'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    English (EN)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLanguage('AR')}
-                    className={`font-arabic rounded-md px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      language === 'AR'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <span dir="rtl">العربية</span> <span dir="ltr">(AR)</span>
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <span className="block text-xs font-semibold text-slate-700">
-                  Attachment Format
-                </span>
+            {/* Bilingual document file format controls */}
+            <div className="grid grid-cols-1 gap-4">
+<div>
+                <span className="block text-xs font-semibold text-slate-700">{t("Attachment Format")}</span>
                 <div
                   role="group"
                   aria-label="WhatsApp CV Format"
@@ -585,9 +533,7 @@ export function SendCvWhatsAppModal({
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
-                  >
-                    PDF Document
-                  </button>
+                  >{t("PDF Document")}</button>
                   <button
                     type="button"
                     onClick={() => setFormat('PNG')}
@@ -596,9 +542,7 @@ export function SendCvWhatsAppModal({
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
-                  >
-                    PNG Image
-                  </button>
+                  >{t("PNG Image")}</button>
                 </div>
               </div>
             </div>
@@ -616,26 +560,20 @@ export function SendCvWhatsAppModal({
                       type="button"
                       onClick={selectAllVisible}
                       className="font-medium text-sky-700 hover:underline"
-                    >
-                      Select visible
-                    </button>
+                    >{t("Select visible")}</button>
                     {selectedCustomerIds.length > 0 && (
                       <button
                         type="button"
                         onClick={clearSelection}
                         className="font-medium text-slate-500 hover:text-slate-800"
-                      >
-                        Clear
-                      </button>
+                      >{t("Clear")}</button>
                     )}
                   </div>
                 )}
               </div>
 
               {loadingCustomers ? (
-                <div className="mt-2 rounded-lg border border-slate-200 p-4 text-xs text-slate-500">
-                  Loading your householder contacts...
-                </div>
+                <div className="mt-2 rounded-lg border border-slate-200 p-4 text-xs text-slate-500">{t("Loading your householder contacts...")}</div>
               ) : eligibleCustomers.length === 0 ? (
                 <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
                   <p className="font-semibold text-slate-800">
@@ -652,9 +590,7 @@ export function SendCvWhatsAppModal({
                     to="/agent/customers"
                     onClick={onClose}
                     className="mt-2.5 inline-block rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                  >
-                    Manage My Customers
-                  </Link>
+                  >{t("Manage My Customers")}</Link>
                 </div>
               ) : (
                 <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-3">
@@ -670,9 +606,7 @@ export function SendCvWhatsAppModal({
                   </div>
                   <div className="max-h-44 divide-y divide-slate-100 overflow-y-auto">
                     {filteredEligibleCustomers.length === 0 ? (
-                      <p className="py-3 text-center text-xs text-slate-500">
-                        No matching householders found.
-                      </p>
+                      <p className="py-3 text-center text-xs text-slate-500">{t("No matching householders found.")}</p>
                     ) : (
                       filteredEligibleCustomers.map((c) => {
                         const checked = selectedCustomerIds.includes(c.id);
@@ -699,14 +633,10 @@ export function SendCvWhatsAppModal({
                             </span>
                             {c.whatsappStatus === 'VERIFIED' ? (
                               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Verified
-                              </span>
+                                <CheckCircle2 className="h-3.5 w-3.5" />{t("Verified")}</span>
                             ) : (
                               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-amber-700 whitespace-nowrap">
-                                <AlertCircle className="h-3.5 w-3.5" />
-                                Unverified
-                              </span>
+                                <AlertCircle className="h-3.5 w-3.5" />{t("Unverified")}</span>
                             )}
                           </label>
                         );
@@ -722,9 +652,7 @@ export function SendCvWhatsAppModal({
               <label
                 htmlFor="wa-caption-input"
                 className="block text-xs font-semibold text-slate-700"
-              >
-                Greeting Message (Optional)
-              </label>
+              >{t("Greeting Message (Optional)")}</label>
               <textarea
                 id="wa-caption-input"
                 rows={2}
@@ -736,7 +664,7 @@ export function SendCvWhatsAppModal({
               {previewSignedCaption && (
                 <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="font-semibold text-slate-700">WhatsApp Caption Preview:</p>
+                    <p className="font-semibold text-slate-700">{t("WhatsApp Caption Preview:")}</p>
                     <button
                       type="button"
                       onClick={handleCopyCaption}
@@ -745,12 +673,12 @@ export function SendCvWhatsAppModal({
                       {copiedCaption ? (
                         <>
                           <Check className="h-3 w-3 text-emerald-600" />
-                          <span>Copied</span>
+                          <span>{t("Copied")}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3 w-3" />
-                          <span>Copy text</span>
+                          <span>{t("Copy text")}</span>
                         </>
                       )}
                     </button>
@@ -770,7 +698,7 @@ export function SendCvWhatsAppModal({
               <div className="rounded-lg border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950">
                 {gatewayConfigured ? (
                   <p>
-                    <span className="font-semibold">Batch Dispatch Summary:</span>{' '}
+                    <span className="font-semibold">{t("Batch Dispatch Summary:")}</span>{' '}
                     <span className="font-mono-tabular font-semibold">
                       {activeWorkersList.length}{' '}
                       {activeWorkersList.length === 1 ? 'CV' : 'CVs'} ×{' '}
@@ -785,7 +713,7 @@ export function SendCvWhatsAppModal({
                   </p>
                 ) : (
                   <p>
-                    <span className="font-semibold">Direct Share Summary:</span>{' '}
+                    <span className="font-semibold">{t("Direct Share Summary:")}</span>{' '}
                     <span className="font-mono-tabular font-semibold">
                       {activeWorkersList.length}{' '}
                       {activeWorkersList.length === 1 ? 'CV file' : 'CV files'}
@@ -808,9 +736,7 @@ export function SendCvWhatsAppModal({
               type="button"
               onClick={onClose}
               className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Close
-            </button>
+            >{t("Close")}</button>
             <button
               type="submit"
               disabled={sending || activeWorkersList.length === 0 || selectedCustomerIds.length === 0}

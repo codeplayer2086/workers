@@ -17,7 +17,7 @@ export interface ManagedUserProfileTarget {
   id: string;
   fullName: string;
   email: string;
-  role: 'COMPANY_REPRESENTATIVE' | 'EMPLOYEE';
+  role: 'COMPANY' | 'EMPLOYEE';
   companyId?: string | null;
   companyNameEn?: string | null;
   companyNameAr?: string | null;
@@ -90,7 +90,7 @@ export function AdminUserProfileModal({
           fullName: fullName.trim(),
           email: email.trim(),
           password: newPassword.length > 0 ? newPassword : undefined,
-          companyId: user.role === 'COMPANY_REPRESENTATIVE' ? companyId : undefined,
+          companyId: user.role === 'COMPANY' ? companyId : undefined,
         }),
       });
       onUpdated(updated);
@@ -142,7 +142,7 @@ export function AdminUserProfileModal({
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">
-              {user.role === 'COMPANY_REPRESENTATIVE' ? 'Agent Profile & Credentials' : 'Employee Profile & Credentials'}
+              {user.role === 'COMPANY' ? 'Company Profile & Credentials' : 'Employee Profile & Credentials'}
             </p>
             <h2
               id="admin-user-profile-title"
@@ -200,7 +200,7 @@ export function AdminUserProfileModal({
               </p>
             </div>
 
-            {user.role === 'COMPANY_REPRESENTATIVE' && (
+            {user.role === 'COMPANY' && (
               <div className="sm:col-span-2">
                 <p className="text-[11px] font-medium text-slate-500">Assigned Company</p>
                 <p className="mt-0.5 flex items-center gap-1.5 text-xs font-semibold text-slate-800">
@@ -268,7 +268,7 @@ export function AdminUserProfileModal({
                 </div>
               </div>
 
-              {user.role === 'COMPANY_REPRESENTATIVE' && companies && (
+              {user.role === 'COMPANY' && companies && (
                 <div>
                   <label className="block text-xs font-medium text-slate-700">
                     Assigned Company *

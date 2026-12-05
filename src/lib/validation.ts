@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const userRoleSchema = z.enum(['ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE']);
+export const userRoleSchema = z.enum(['ADMIN', 'EMPLOYEE', 'COMPANY']);
 export const workerStatusSchema = z.enum(['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CONTRACTED', 'REJECTED']);
 export const workerStatusChangeSchema = workerStatusSchema.exclude(['CONTRACTED']);
 export const skillValueSchema = z.enum(['YES', 'NO', 'WILLING']);
@@ -30,7 +30,7 @@ export const visibleFieldsSchema = z.object({
   placeOfBirth: z.boolean(),
 });
 
-export const companyCreateSchema = z.object({
+export const companyDetailsSchema = z.object({
   nameEn: z.string().trim().min(2, 'English company name is required'),
   nameAr: z.string().trim().optional().default(''),
   country: z.string().trim().min(2).default('Saudi Arabia'),
@@ -79,22 +79,22 @@ export function getPasswordPolicyError(
   return null;
 }
 
-export const createAgentSchema = z
-  .object({
-    companyId: z.string().trim().min(1, 'Company selection is required before creating an agent'),
-    fullName: z.string().trim().min(2, 'Agent name is required'),
-    email: z.string().trim().email('Valid email address is required'),
-    password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
-  })
-  .superRefine((data, ctx) => {
-    const err = getPasswordPolicyError(data.password, {
-      email: data.email,
-      fullName: data.fullName,
-    });
-    if (err) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: err });
-    }
-  });
+export const companyAccountSchema = z.object({
+  accountId: z.string().optional(),
+  email: z.string().trim().email('Valid company email is required').transform(v => v.toLowerCase()),
+  password: z.string().min(MIN_PASSWORD_LENGTH),
+}).superRefine((data, ctx) => {
+  const error = getPasswordPolicyError(data.password, { email: data.email });
+  if (error) ctx.addIssue({ code: 'custom', path: ['password'], message: error });
+});
+
+export const companyCreateSchema = companyDetailsSchema.extend({
+  email: z.string().trim().email('Valid company email is required').transform(v => v.toLowerCase()),
+  password: z.string().min(MIN_PASSWORD_LENGTH),
+}).superRefine((data, ctx) => {
+  const error = getPasswordPolicyError(data.password, { email: data.email, fullName: data.nameEn });
+  if (error) ctx.addIssue({ code: 'custom', path: ['password'], message: error });
+});
 
 export const createEmployeeSchema = z
   .object({
@@ -179,11 +179,11 @@ export const workerInputSchema = z.object({
   status: workerStatusSchema.default('DRAFT'),
   fullNameEn: z.string().trim().min(2, 'Full name in English is required'),
   fullNameAr: z.string().trim().optional().nullable(),
-  dateOfBirth: z.string().min(4, 'Date of birth is required'),
-  gender: z.enum(['FEMALE', 'MALE']),
+  dateOfBirth: z.string().default(''),
+  gender: z.enum(['FEMALE', 'MALE']).nullable().optional(),
   nationality: z.string().trim().min(2).default('Bangladeshi'),
-  religion: z.enum(['MUSLIM', 'NON_MUSLIM']),
-  maritalStatus: z.enum(['SINGLE', 'MARRIED', 'DIVORCED', 'WIDOWED']),
+  religion: z.enum(['MUSLIM', 'NON_MUSLIM']).nullable().optional(),
+  maritalStatus: z.enum(['SINGLE', 'MARRIED', 'DIVORCED', 'WIDOWED']).nullable().optional(),
   childrenCount: z.coerce.number().int().min(0).max(20).default(0),
   placeOfBirthEn: z.string().trim().optional().nullable(),
   placeOfBirthAr: z.string().trim().optional().nullable(),
@@ -191,7 +191,7 @@ export const workerInputSchema = z.object({
   weightKg: z.coerce.number().int().min(30).max(180).optional().nullable(),
   phoneNumber: z.string().trim().optional().nullable(),
   addressEn: z.string().trim().optional().nullable(),
-  passportNumber: z.string().trim().min(5, 'Valid passport number is required').max(30),
+  passportNumber: z.string().trim().max(30).refine(v=>!v||v.length>=5,'Valid passport number is required').default(''),
   passportIssueDate: z.string().optional().nullable(),
   passportExpiryDate: z.string().optional().nullable(),
   borderNumber: z.string().trim().optional().nullable(),
@@ -204,7 +204,7 @@ export const workerInputSchema = z.object({
     'COOK',
     'DRIVER',
     'ELDERLY_CARE',
-  ]),
+  ]).nullable().optional(),
   expectedSalarySar: z.coerce.number().int().min(400).max(15000).optional().nullable(),
   educationCode: z
     .enum(['NONE', 'PRIMARY', 'SECONDARY', 'HIGHER_SECONDARY', 'GRADUATE'])
@@ -258,7 +258,7 @@ export type WorkerStatus = z.infer<typeof workerStatusSchema>;
 
 export function canUserViewWorker(role: UserRole, status: WorkerStatus): boolean {
   if (role === 'ADMIN' || role === 'EMPLOYEE') return true;
-  return role === 'COMPANY_REPRESENTATIVE';
+  return role === 'COMPANY';
 }
 
 export function canUserAccessInternalDocuments(role: UserRole): boolean {

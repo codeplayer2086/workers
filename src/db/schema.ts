@@ -10,10 +10,11 @@ import {
   json,
   index,
   uniqueIndex,
+  decimal,
 } from 'drizzle-orm/mysql-core';
-import { relations } from 'drizzle-orm';
+import { sql, relations } from 'drizzle-orm';
 
-export const userRoleEnum = mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE']);
+export const userRoleEnum = mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'COMPANY']);
 export const workerStatusEnum = mysqlEnum('status', [
   'DRAFT',
   'PUBLISHED',
@@ -92,17 +93,19 @@ export const users = mysqlTable(
     fullName: varchar('full_name', { length: 255 }).notNull(),
     email: varchar('email', { length: 255 }).notNull().unique(),
     passwordHash: text('password_hash').notNull(),
-    role: mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE']).notNull(),
+    role: mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'COMPANY']).notNull(),
     companyId: varchar('company_id', { length: 64 }).references(() => companies.id, {
       onDelete: 'restrict',
     }),
     isActive: boolean('is_active').notNull().default(true),
+    credentialsPending: boolean('credentials_pending').notNull().default(false),
+    activeCompanyId: varchar('active_company_id', { length: 64 }).generatedAlwaysAs(sql`CASE WHEN role = 'COMPANY' AND is_active = TRUE THEN company_id ELSE NULL END`, { mode: 'stored' }),
     isSuperAdmin: boolean('is_super_admin').notNull().default(false),
     tokenVersion: int('token_version').notNull().default(0),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
   },
-  (table) => [index('users_role_company_idx').on(table.role, table.companyId)]
+  (table) => [index('users_role_company_idx').on(table.role, table.companyId), uniqueIndex('users_one_active_company').on(table.activeCompanyId)]
 );
 
 export const workers = mysqlTable(
@@ -117,11 +120,11 @@ export const workers = mysqlTable(
     // 1. Personal Information
     fullNameEn: varchar('full_name_en', { length: 255 }).notNull(),
     fullNameAr: varchar('full_name_ar', { length: 255 }),
-    dateOfBirth: datetime('date_of_birth', { mode: 'date' }).notNull(),
-    gender: varchar('gender', { length: 32 }).notNull(),
+    dateOfBirth: datetime('date_of_birth', { mode: 'date' }),
+    gender: varchar('gender', { length: 32 }),
     nationality: varchar('nationality', { length: 120 }).notNull().default('Bangladeshi'),
-    religion: varchar('religion', { length: 64 }).notNull(),
-    maritalStatus: varchar('marital_status', { length: 64 }).notNull(),
+    religion: varchar('religion', { length: 64 }),
+    maritalStatus: varchar('marital_status', { length: 64 }),
     childrenCount: int('children_count').notNull().default(0),
     placeOfBirthEn: varchar('place_of_birth_en', { length: 255 }),
     placeOfBirthAr: varchar('place_of_birth_ar', { length: 255 }),
@@ -131,7 +134,7 @@ export const workers = mysqlTable(
     addressEn: text('address_en'),
 
     // 2. Passport & GCC Returnee Information
-    passportNumber: varchar('passport_number', { length: 64 }).notNull().unique(),
+    passportNumber: varchar('passport_number', { length: 64 }).unique(),
     passportIssueDate: datetime('passport_issue_date', { mode: 'date' }),
     passportExpiryDate: datetime('passport_expiry_date', { mode: 'date' }),
     borderNumber: varchar('border_number', { length: 64 }),
@@ -139,7 +142,7 @@ export const workers = mysqlTable(
     agencyCode: varchar('agency_code', { length: 64 }).notNull().default('BGD'),
 
     // 3. Occupation, Experience & Compensation
-    occupationCode: varchar('occupation_code', { length: 64 }).notNull(),
+    occupationCode: varchar('occupation_code', { length: 64 }),
     expectedSalarySar: int('expected_salary_sar'),
     educationCode: varchar('education_code', { length: 64 }),
     experienceYears: int('experience_years').notNull().default(0),
@@ -351,6 +354,24 @@ export const workerDocumentsRelations = relations(workerDocuments, ({ one }) => 
   }),
 }));
 
+export const cashFlowEntries = mysqlTable('cash_flow_entries', {
+  placementId: varchar('placement_id', { length: 64 }),
+  id: varchar('id', { length: 64 }).primaryKey(),
+  type: mysqlEnum('type', ['PAYMENT', 'DEPOSIT']).notNull(),
+  workerId: varchar('worker_id', { length: 64 }).notNull().references(() => workers.id, { onDelete: 'restrict' }),
+  companyId: varchar('company_id', { length: 64 }).references(() => companies.id, { onDelete: 'restrict' }),
+  amount: decimal('amount', { precision: 14, scale: 2 }).notNull(),
+  currency: varchar('currency', { length: 3 }).notNull(),
+  comment: text('comment'),
+  createdById: varchar('created_by_id', { length: 64 }).notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, table => [
+  index('cash_flow_created_idx').on(table.createdAt, table.id),
+  index('cash_flow_placement_idx').on(table.placementId),
+  index('cash_flow_worker_idx').on(table.workerId),
+  index('cash_flow_company_idx').on(table.companyId),
+]);
+
 // Contract follow-up is independent of recruitment publication status.
 export const contractSettings = mysqlTable('contract_settings', {
   id: int('id').primaryKey(),
@@ -387,3 +408,32 @@ export const lifecycleEvents = mysqlTable('lifecycle_events', {
   version: int('version').notNull().default(0),
   notes: text('notes'), problemId: varchar('problem_id', { length: 64 }),
 }, table => [index('lifecycle_history').on(table.workerId, table.occurredAt)]);
+
+// Worker approval and placement history. Legacy identifiers are retained unchanged.
+export const workerOperations = mysqlTable('worker_operations', {
+  workerId: varchar('worker_id', {length:64}).primaryKey(),
+  version: int('version').notNull().default(0),
+  published: boolean('published').notNull().default(false),
+  archived: boolean('archived').notNull().default(false),
+  approvedProfile: json('approved_profile'),
+  currentPlacementId: varchar('current_placement_id',{length:64}),
+  updatedAt: datetime('updated_at',{fsp:3,mode:'date'}).notNull(),
+});
+export const workerPlacements = mysqlTable('worker_placements', {
+  id: varchar('id',{length:64}).primaryKey(),workerId:varchar('worker_id',{length:64}).notNull(),companyId:varchar('company_id',{length:64}).notNull(),
+  profile:json('profile').notNull(),state:json('state').notNull(),placedAt:datetime('placed_at',{fsp:3,mode:'date'}),placedBy:varchar('placed_by',{length:64}),
+  endedAt:datetime('ended_at',{fsp:3,mode:'date'}),endReason:text('end_reason'),legacy:boolean('legacy').notNull().default(false),
+},t=>[index('placement_worker').on(t.workerId),index('placement_company').on(t.companyId)]);
+export const workerApprovals = mysqlTable('worker_approvals', {
+  id:varchar('id',{length:64}).primaryKey(),workerId:varchar('worker_id',{length:64}).notNull(),placementId:varchar('placement_id',{length:64}),
+  kind:varchar('kind',{length:16}).notNull(),status:varchar('status',{length:24}).notNull().default('pending'),expectedVersion:int('expected_version').notNull(),
+  payload:json('payload').notNull(),requestedBy:varchar('requested_by',{length:64}).notNull(),requestedAt:datetime('requested_at',{fsp:3,mode:'date'}).notNull(),
+  decidedBy:varchar('decided_by',{length:64}),decidedAt:datetime('decided_at',{fsp:3,mode:'date'}),decisionNotes:text('decision_notes'),
+},t=>[index('approval_worker').on(t.workerId,t.status)]);
+export const workerOperationEvents = mysqlTable('worker_operation_events', {
+  id:varchar('id',{length:64}).primaryKey(),workerId:varchar('worker_id',{length:64}).notNull(),placementId:varchar('placement_id',{length:64}),actorId:varchar('actor_id',{length:64}),
+  action:varchar('action',{length:64}).notNull(),details:json('details').notNull(),occurredAt:datetime('occurred_at',{fsp:3,mode:'date'}).notNull(),
+},t=>[index('operation_history').on(t.workerId,t.occurredAt)]);
+export const workerDocumentVersions = mysqlTable('worker_document_versions', {
+  id:varchar('id',{length:64}).primaryKey(),workerId:varchar('worker_id',{length:64}).notNull(),document:json('document').notNull(),removedBy:varchar('removed_by',{length:64}).notNull(),removedAt:datetime('removed_at',{fsp:3,mode:'date'}).notNull(),
+});

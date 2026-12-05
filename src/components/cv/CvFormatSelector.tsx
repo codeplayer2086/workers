@@ -1,3 +1,4 @@
+import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import { useState } from 'react';
 export type CvLayout = 'CV' | 'CV3' | 'BIODATA';
 export function useCvLayout() {
@@ -9,5 +10,6 @@ export function useCvLayout() {
   return [layout, setLayout] as const;
 }
 export function CvFormatSelector({ value, onChange }: { value: CvLayout; onChange: (value: CvLayout) => void }) {
-  return <label className="inline-flex items-center gap-2 text-sm font-medium">Document format<select aria-label="Document format" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900" value={value} onChange={e => onChange(e.target.value as CvLayout)}><option value="CV">CV</option><option value="CV3">CV3</option><option value="BIODATA">Bio Data</option></select></label>;
+  const { t } = useCompanyLocale();
+  return <label className="inline-flex items-center gap-2 text-sm font-medium">{t('Document format')}<select aria-label={t('Document format')} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900" value={value} onChange={e => onChange(e.target.value as CvLayout)}><option value="CV">CV</option><option value="CV3">CV3</option><option value="BIODATA">{t('Bio Data')}</option></select></label>;
 }

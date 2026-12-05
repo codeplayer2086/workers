@@ -1,3 +1,4 @@
+import { WorkerOperationsSummary } from '../../components/contracts/WorkerOperationsSummary';
 import { ContractLifecycleSummary } from '../../components/contracts/ContractLifecycleSummary';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -55,7 +56,7 @@ export function EmployeeOverviewPage() {
           Last login: {new Date(data.lastLoginAt).toLocaleString()}
         </p>
       )}>
-      <ContractLifecycleSummary />
+      <WorkerOperationsSummary />
       {error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">{error}</p>}
       {!data && !error && <p role="status" className="portal-panel p-4 text-sm">Loading employee dashboard…</p>}
       {data && (

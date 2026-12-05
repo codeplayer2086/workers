@@ -1,5 +1,10 @@
 import 'dotenv/config';
+import { startWorkerContractClock } from './src/lib/worker-status-service.ts';
+import { installWorkerOperations } from './src/lib/worker-operations-routes.ts';
+import { directoryLifecycleResults, emptyLifecycle } from './src/lib/worker-directory-lifecycle.ts';
+import { LIFECYCLE_STATUSES } from './src/lib/contract-lifecycle.ts';
 import { installLifecycleRoutes } from './src/lib/lifecycle-routes.ts';
+import { installCashFlowRoutes } from './src/lib/cash-flow-routes.ts';
 import { installCompanyHeader } from './src/lib/company-header.ts';
 import { installWorkerVideo } from './src/lib/worker-video.ts';
 import fs from 'node:fs';
@@ -22,6 +27,7 @@ import {
   cvShareLogs,
   users,
   workerDocuments,
+  workerLifecycle,
   workers,
 } from './src/db/schema.ts';
 import { ensureDatabaseSeeded } from './src/db/seed.ts';
@@ -45,10 +51,11 @@ import {
   adminPasswordResetSchema,
   adminUpdateUserSchema,
   companyCreateSchema,
+  companyDetailsSchema,
+  companyAccountSchema,
   contractWorkerSchema,
   createAdminSchema,
   createAgentCustomerSchema,
-  createAgentSchema,
   createEmployeeSchema,
   cvLogSchema,
   cvTemplateUpdateSchema,
@@ -197,7 +204,7 @@ async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
         id: string;
         fullName: string;
         email: string;
-        role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY_REPRESENTATIVE';
+        role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY';
         companyId: string | null;
         isActive: boolean;
         isSuperAdmin: boolean;
@@ -361,12 +368,7 @@ function createApp() {
       next();
     } catch (err) {
       console.error('Database initialization failed:', err);
-      const assignmentConflict = err instanceof Error && err.message.startsWith('Admin must resolve representative assignments');
-      res.status(assignmentConflict ? 503 : 500).json({
-        error: assignmentConflict
-          ? 'Database connected, but role migration is blocked: a company has multiple active representative accounts. An admin must select the account to retain before startup can finish.'
-          : 'Unable to initialize TiDB/MySQL database. Check the server logs for the specific connection or migration error.',
-      });
+      res.status(500).json({ error: 'Unable to initialize TiDB/MySQL database. Check the server logs for the specific connection or migration error.' });
     }
   });
 
@@ -419,7 +421,7 @@ function createApp() {
         res.status(401).json({ error: 'Invalid email or password' });
         return;
       }
-      if (!userRow.isActive) {
+      if (!userRow.isActive || userRow.credentialsPending) {
         queueAudit(userRow.id, 'LOGIN_FAILED', 'User', userRow.id, {
           email,
           reason: 'account_deactivated',
@@ -500,11 +502,13 @@ function createApp() {
     }
   });
 
+  installWorkerOperations(app);
   installWorkerVideo(app);
   installCompanyHeader(app);
   installLifecycleRoutes(app);
+  installCashFlowRoutes(app);
 
-  // ── SELF-SERVICE PROFILE (ADMIN, EMPLOYEE, COMPANY_REPRESENTATIVE) ───────────────────────────
+  // ── SELF-SERVICE PROFILE (ADMIN, EMPLOYEE, COMPANY) ───────────────────────────
   app.get('/api/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
       const context = await getUserContextPayload(req.currentUser!);
@@ -605,7 +609,7 @@ function createApp() {
         return;
       }
 
-      if (bucket === 'docs' && req.currentUser!.role === 'COMPANY_REPRESENTATIVE') {
+      if (bucket === 'docs' && req.currentUser!.role === 'COMPANY') {
         res.status(403).json({ error: 'Agents are not permitted to download raw compliance files' });
         return;
       }
@@ -616,7 +620,7 @@ function createApp() {
         return;
       }
 
-      if (req.currentUser!.role === 'COMPANY_REPRESENTATIVE') {
+      if (req.currentUser!.role === 'COMPANY') {
         const fileUrlPath = `/api/files/${bucket}/${filename}`;
         if (bucket === 'face' || bucket === 'full') {
           const matchedWorker = await db
@@ -800,8 +804,8 @@ function createApp() {
         statusCounts.total += cnt;
         statusCounts[row.status] += cnt;
 
-        const existing = occMap.get(row.occupationCode) ?? {
-          occupationCode: row.occupationCode,
+        const existing = occMap.get(row.occupationCode || 'UNSPECIFIED') ?? {
+          occupationCode: row.occupationCode || 'UNSPECIFIED',
           total: 0,
           published: 0,
           contracted: 0,
@@ -811,7 +815,7 @@ function createApp() {
         if (row.status === 'PUBLISHED') existing.published += cnt;
         else if (row.status === 'CONTRACTED') existing.contracted += cnt;
         else if (row.status === 'DRAFT') existing.draft += cnt;
-        occMap.set(row.occupationCode, existing);
+        occMap.set(row.occupationCode || 'UNSPECIFIED', existing);
       }
 
       const occupationBreakdown = Array.from(occMap.values()).sort((a, b) => b.total - a.total);
@@ -821,7 +825,7 @@ function createApp() {
       const activeAgentsByCompany = new Map<string, number>();
       for (const u of userGroups) {
         const cnt = Number(u.count);
-        if (u.role === 'COMPANY_REPRESENTATIVE') {
+        if (u.role === 'COMPANY') {
           agentCount += cnt;
           if (u.isActive && u.companyId) {
             activeAgentsByCompany.set(
@@ -905,7 +909,7 @@ function createApp() {
               count: count(),
             })
             .from(users)
-            .where(eq(users.role, 'COMPANY_REPRESENTATIVE'))
+            .where(eq(users.role, 'COMPANY'))
             .groupBy(users.companyId),
         ]);
         const templateMap = new Map(templateRows.map((t) => [t.companyId, t]));
@@ -952,52 +956,56 @@ function createApp() {
       const resolvedNameAr =
         parsed.data.nameAr.trim() || (await translateCompanyNameToArabic(parsed.data.nameEn));
 
-      const id = `comp_${crypto.randomUUID().slice(0, 10)}`;
-      await db.insert(companies).values({
-        id,
-        nameEn: parsed.data.nameEn,
-        nameAr: resolvedNameAr,
-        country: parsed.data.country,
-        licenseNumber: parsed.data.licenseNumber || null,
-        address: parsed.data.address || null,
-        contactEmail: parsed.data.contactEmail || null,
-        contactPhone: parsed.data.contactPhone || null,
-        logoPath: '/api/files/logos/seed_aljazira_logo.webp',
+      const [duplicate] = await db.select({ id: users.id }).from(users).where(eq(users.email, parsed.data.email)).limit(1);
+      if (duplicate) { res.status(409).json({ error: 'An account with this email already exists' }); return; }
+      const passwordHash = await hashPasswordAsync(parsed.data.password);
+      const result = await db.transaction(async tx => {
+        const id = `comp_${crypto.randomUUID().slice(0, 10)}`;
+        await tx.insert(companies).values({
+          id,
+          nameEn: parsed.data.nameEn,
+          nameAr: resolvedNameAr,
+          country: parsed.data.country,
+          licenseNumber: parsed.data.licenseNumber || null,
+          address: parsed.data.address || null,
+          contactEmail: parsed.data.email,
+          contactPhone: parsed.data.contactPhone || null,
+          logoPath: null,
+        });
+
+        const tplId = `tpl_${crypto.randomUUID().slice(0, 10)}`;
+        await tx.insert(companyCvTemplates).values({
+          id: tplId,
+          companyId: id,
+          primaryColor: '#0F172A',
+          secondaryColor: '#F1F5F9',
+          accentColor: '#0284C7',
+          headerTextEn: `${parsed.data.nameEn} — Candidate Recruitment Dossier`,
+          headerTextAr: `${resolvedNameAr} — ملف السيرة الذاتية للمرشح`,
+          footerTextEn: 'Verified by Dhaka Placement Office',
+          footerTextAr: 'ملف موثق من مكتب الإرسال في دكا',
+          visibleFields: {
+            height: true,
+            weight: true,
+            children: true,
+            notes: true,
+            education: true,
+            placeOfBirth: true,
+          },
+        });
+
+        await tx.insert(users).values({ id: `usr_${crypto.randomUUID()}`, fullName: parsed.data.nameEn, email: parsed.data.email, passwordHash, role: 'COMPANY', companyId: id, isActive: true });
+        const [[created], [tpl]] = await Promise.all([
+          tx.select().from(companies).where(eq(companies.id, id)).limit(1),
+          tx.select().from(companyCvTemplates).where(eq(companyCvTemplates.id, tplId)).limit(1),
+        ]);
+
+        return { ...created, template: tpl, agentCount: 1 };
       });
-
-      const tplId = `tpl_${crypto.randomUUID().slice(0, 10)}`;
-      await db.insert(companyCvTemplates).values({
-        id: tplId,
-        companyId: id,
-        primaryColor: '#0F172A',
-        secondaryColor: '#F1F5F9',
-        accentColor: '#0284C7',
-        headerTextEn: `${parsed.data.nameEn} — Candidate Recruitment Dossier`,
-        headerTextAr: `${resolvedNameAr} — ملف السيرة الذاتية للمرشح`,
-        footerTextEn: 'Verified by Dhaka Placement Office',
-        footerTextAr: 'ملف موثق من مكتب الإرسال في دكا',
-        visibleFields: {
-          height: true,
-          weight: true,
-          children: true,
-          notes: true,
-          education: true,
-          placeOfBirth: true,
-        },
-      });
-
-      const [[created], [tpl]] = await Promise.all([
-        db.select().from(companies).where(eq(companies.id, id)).limit(1),
-        db.select().from(companyCvTemplates).where(eq(companyCvTemplates.id, tplId)).limit(1),
-      ]);
-
-      queueAudit(req.currentUser!.id, 'COMPANY_CREATED', 'Company', id, {
-        nameEn: created.nameEn,
-        nameAr: created.nameAr,
-      });
-
-      res.status(201).json({ ...created, template: tpl, agentCount: 0 });
+      queueAudit(req.currentUser!.id, 'COMPANY_CREATED', 'Company', result.id);
+      res.status(201).json(result);
     } catch (err) {
+      if ((err as any)?.code === 'ER_DUP_ENTRY' || (err as any)?.cause?.code === 'ER_DUP_ENTRY') { res.status(409).json({ error: 'An account with this email already exists' }); return; }
       console.error('Create company error:', err);
       res.status(500).json({ error: 'Failed to create company' });
     }
@@ -1006,7 +1014,7 @@ function createApp() {
   app.put('/api/admin/companies/:id', requireAuth, requireRole('ADMIN'), async (req: AuthRequest, res) => {
     try {
       const id = String(req.params.id);
-      const parsed = companyCreateSchema.safeParse(req.body);
+      const parsed = companyDetailsSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid company payload' });
         return;
@@ -1168,13 +1176,14 @@ function createApp() {
           role: users.role,
           companyId: users.companyId,
           isActive: users.isActive,
+          credentialsPending: users.credentialsPending,
           createdAt: users.createdAt,
           companyNameEn: companies.nameEn,
           companyNameAr: companies.nameAr,
         })
         .from(users)
         .leftJoin(companies, eq(users.companyId, companies.id))
-        .where(eq(users.role, 'COMPANY_REPRESENTATIVE'))
+        .where(eq(users.role, 'COMPANY'))
         .orderBy(desc(users.createdAt));
 
       res.json(rows);
@@ -1184,69 +1193,44 @@ function createApp() {
     }
   });
 
-  app.post('/api/admin/agents', requireAuth, requireRole('ADMIN'), async (req: AuthRequest, res) => {
+  app.post('/api/admin/agents', requireAuth, requireRole('ADMIN'), (_req, res) => {
+    res.status(410).json({ error: 'Create and manage the login from Companies.' });
+  });
+
+  class CompanyAccountError extends Error {
+    constructor(message: string, public status = 400) { super(message); }
+  }
+
+  app.put('/api/admin/companies/:id/account', requireAuth, requireRole('ADMIN'), async (req: AuthRequest, res) => {
+    const parsed = companyAccountSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0]?.message }); return; }
+    const companyId = String(req.params.id);
     try {
-      const parsed = createAgentSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid agent payload' });
-        return;
-      }
-
-      const [company] = await db
-        .select()
-        .from(companies)
-        .where(eq(companies.id, parsed.data.companyId))
-        .limit(1);
-      if (!company) {
-        res.status(400).json({ error: 'Selected international company does not exist' });
-        return;
-      }
-
-      const normalizedEmail = parsed.data.email.toLowerCase();
-      const existing = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.email, normalizedEmail))
-        .limit(1);
-      if (existing.length > 0) {
-        res.status(409).json({ error: 'An account with this email already exists' });
-        return;
-      }
-
-      const id = `usr_${crypto.randomUUID().slice(0, 10)}`;
       const passwordHash = await hashPasswordAsync(parsed.data.password);
-      await db.insert(users).values({
-        id,
-        fullName: parsed.data.fullName,
-        email: normalizedEmail,
-        passwordHash,
-        role: 'COMPANY_REPRESENTATIVE',
-        companyId: company.id,
-        isActive: true,
-        tokenVersion: 0,
+      const accountId = await db.transaction(async tx => {
+        const [company] = await tx.select().from(companies).where(eq(companies.id, companyId)).for('update');
+        if (!company) throw new CompanyAccountError('Company not found', 404);
+        const accounts = await tx.select().from(users).where(and(eq(users.companyId, companyId), eq(users.role, 'COMPANY')));
+        const chosen = parsed.data.accountId ? accounts.find(a => a.id === parsed.data.accountId) : undefined;
+        if (accounts.length && !chosen) throw new CompanyAccountError('Select the company login account to keep');
+        const policyError = getPasswordPolicyError(parsed.data.password, { email: parsed.data.email, fullName: company.nameEn });
+        if (policyError) throw new CompanyAccountError(policyError);
+        await tx.update(users).set({ isActive: false, tokenVersion: sql`${users.tokenVersion} + 1` }).where(and(eq(users.companyId, companyId), eq(users.role, 'COMPANY')));
+        const id = chosen?.id ?? `usr_${crypto.randomUUID()}`;
+        const values = { fullName: company.nameEn, email: parsed.data.email, passwordHash, credentialsPending: false, isActive: true };
+        if (chosen) await tx.update(users).set(values).where(eq(users.id, id));
+        else await tx.insert(users).values({ ...values, id, role: 'COMPANY', companyId });
+        await tx.update(companies).set({ contactEmail: parsed.data.email }).where(eq(companies.id, companyId));
+        return id;
       });
-
-      const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1);
-
-      queueAudit(req.currentUser!.id, 'COMPANY_REPRESENTATIVE_CREATED', 'User', id, {
-        companyId: company.id,
-        email: normalizedEmail,
-      });
-
-      res.status(201).json({
-        id: created.id,
-        fullName: created.fullName,
-        email: created.email,
-        role: created.role,
-        companyId: created.companyId,
-        isActive: created.isActive,
-        createdAt: created.createdAt,
-        companyNameEn: company.nameEn,
-        companyNameAr: company.nameAr,
-      });
+      invalidateUserAuthCache();
+      queueAudit(req.currentUser!.id, 'COMPANY_CREDENTIALS_CONFIGURED', 'Company', companyId, { accountId });
+      res.json({ id: accountId });
     } catch (err) {
-      console.error('Create agent error:', err);
-      res.status(500).json({ error: 'Failed to create agent account' });
+      if ((err as any)?.code === 'ER_DUP_ENTRY' || (err as any)?.cause?.code === 'ER_DUP_ENTRY') { res.status(409).json({ error: 'An account with this email already exists' }); return; }
+      if (err instanceof CompanyAccountError) { res.status(err.status).json({ error: err.message }); return; }
+      console.error('Configure company login failed:', err);
+      res.status(500).json({ error: 'Failed to configure company login' });
     }
   });
 
@@ -1616,8 +1600,9 @@ function createApp() {
       let companyNameEn: string | null = null;
       let companyNameAr: string | null = null;
 
-      if (existing.role === 'COMPANY_REPRESENTATIVE') {
-        const targetCompanyId = parsed.data.companyId ?? existing.companyId;
+      if (existing.role === 'COMPANY') {
+        if (parsed.data.companyId && parsed.data.companyId !== existing.companyId) { res.status(400).json({ error: 'Company login accounts cannot be reassigned' }); return; }
+        const targetCompanyId = existing.companyId;
         if (!targetCompanyId) {
           res.status(400).json({ error: 'Agent accounts must remain assigned to a company' });
           return;
@@ -1793,6 +1778,9 @@ function createApp() {
         res.status(400).json({ error: 'You cannot deactivate your own active account' });
         return;
       }
+      if (existing.role === 'COMPANY' && (!existing.companyId || existing.credentialsPending)) {
+        res.status(409).json({ error: 'Configure company credentials from Companies before enabling access' }); return;
+      }
       const nextActive = !existing.isActive;
       await db
         .update(users)
@@ -1808,6 +1796,7 @@ function createApp() {
       });
       res.json({ id: existing.id, isActive: nextActive });
     } catch (err) {
+      if ((err as any)?.code === 'ER_DUP_ENTRY' || (err as any)?.cause?.code === 'ER_DUP_ENTRY') { res.status(409).json({ error: 'This company already has an enabled login' }); return; }
       console.error('Toggle user error:', err);
       res.status(500).json({ error: 'Failed to update user status' });
     }
@@ -2087,7 +2076,7 @@ function createApp() {
             search
               ? w.fullNameEn.toLowerCase().includes(search) ||
                 w.workerCode.toLowerCase().includes(search) ||
-                w.passportNumber.toLowerCase().includes(search)
+                (w.passportNumber || '').toLowerCase().includes(search)
               : true
           );
 
@@ -2101,7 +2090,7 @@ function createApp() {
             search
               ? w.fullNameEn.toLowerCase().includes(search) ||
                 w.workerCode.toLowerCase().includes(search) ||
-                w.passportNumber.toLowerCase().includes(search)
+                (w.passportNumber || '').toLowerCase().includes(search)
               : true
           );
 
@@ -2215,6 +2204,12 @@ function createApp() {
       const scope = req.query.scope === 'mine' ? 'mine' : 'all';
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
+      const stage = typeof req.query.lifecycle === 'string' ? req.query.lifecycle : '';
+      const sort = typeof req.query.sort === 'string' ? req.query.sort : 'updated';
+      const direction = typeof req.query.direction === 'string' ? req.query.direction : sort === 'updated' ? 'desc' : 'asc';
+      if ((stage && !LIFECYCLE_STATUSES.includes(stage as any)) || !['updated', 'contact', 'deadline'].includes(sort) || !['asc', 'desc'].includes(direction)) {
+        res.status(400).json({ error: 'Invalid worker lifecycle filters or sorting.' }); return;
+      }
       const conditions = [];
       if (scope === 'mine') {
         conditions.push(eq(workers.registeredById, req.currentUser!.id));
@@ -2241,6 +2236,7 @@ function createApp() {
       const [rows, docCounts] = await Promise.all([
         db
           .select({
+            lifecycle: workerLifecycle,
             id: workers.id,
             workerCode: workers.workerCode,
             status: workers.status,
@@ -2265,6 +2261,7 @@ function createApp() {
             contractedCompanyName: companies.nameEn,
           })
           .from(workers)
+          .leftJoin(workerLifecycle, eq(workerLifecycle.workerId, workers.id))
           .leftJoin(companies, eq(workers.contractedCompanyId, companies.id))
           .where(conditions.length > 0 ? and(...conditions) : undefined)
           .orderBy(desc(workers.updatedAt)),
@@ -2279,13 +2276,22 @@ function createApp() {
       ]);
       const docCountMap = new Map(docCounts.map((d) => [d.workerId, Number(d.count)]));
 
-      res.json(
-        rows.map((r) => ({
-          ...r,
-          age: calculateAge(r.dateOfBirth),
-          documentCount: docCountMap.get(r.id) ?? 0,
-        }))
-      );
+      const mapped = rows.map(r => ({
+        ...r,
+        lifecycle: r.lifecycle ? {
+          status: r.lifecycle.status as typeof LIFECYCLE_STATUSES[number],
+          contactedAt: r.lifecycle.contactedAt?.toISOString() || null,
+          countdownDeadline: r.lifecycle.countdownDeadline?.toISOString() || null,
+          stoppedAt: r.lifecycle.stoppedAt?.toISOString() || null,
+          completedAt: r.lifecycle.completedAt?.toISOString() || null,
+          finalDecisionAt: r.lifecycle.finalDecisionAt?.toISOString() || null,
+          version: r.lifecycle.version,
+        } : emptyLifecycle(),
+        age: calculateAge(r.dateOfBirth),
+        documentCount: docCountMap.get(r.id) ?? 0,
+      }));
+      const result = directoryLifecycleResults(mapped, stage, sort, direction);
+      res.json(req.query.includeLifecycleCounts === '1' ? result : result.workers);
     } catch (err) {
       console.error('List workers error:', err);
       res.status(500).json({ error: 'Failed to load worker directory' });
@@ -2338,11 +2344,11 @@ function createApp() {
       }
 
       const data = parsed.data;
-      const passportNorm = data.passportNumber.toUpperCase();
+      const passportNorm = data.passportNumber?.toUpperCase() || null;
       const existingPassport = await db
         .select({ id: workers.id })
         .from(workers)
-        .where(eq(workers.passportNumber, passportNorm))
+        .where(eq(workers.passportNumber, passportNorm || ''))
         .limit(1);
       if (existingPassport.length > 0) {
         res.status(409).json({ error: `Passport number ${passportNorm} is already registered` });
@@ -2377,7 +2383,7 @@ function createApp() {
         status: data.status,
         fullNameEn: data.fullNameEn,
         fullNameAr: data.fullNameAr?.trim() || autoAr.fullNameAr,
-        dateOfBirth: new Date(data.dateOfBirth),
+        dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
         gender: data.gender,
         nationality: data.nationality,
         religion: data.religion,
@@ -2438,13 +2444,13 @@ function createApp() {
         return;
       }
       const data = parsed.data;
-      const passportNorm = data.passportNumber.toUpperCase();
+      const passportNorm = data.passportNumber?.toUpperCase() || null;
 
       if (passportNorm !== existing.passportNumber) {
         const dup = await db
           .select({ id: workers.id })
           .from(workers)
-          .where(eq(workers.passportNumber, passportNorm))
+          .where(and(eq(workers.passportNumber, passportNorm || ''), ne(workers.id, id)))
           .limit(1);
         if (dup.length > 0) {
           res.status(409).json({ error: `Passport number ${passportNorm} belongs to another worker` });
@@ -2478,10 +2484,9 @@ function createApp() {
       await db
         .update(workers)
         .set({
-          status: data.status,
           fullNameEn: data.fullNameEn,
           fullNameAr: fullNameAr || null,
-          dateOfBirth: new Date(data.dateOfBirth),
+          dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
           gender: data.gender,
           nationality: data.nationality,
           religion: data.religion,
@@ -2590,6 +2595,12 @@ function createApp() {
         }
         const docType = String(req.body?.docType || 'OTHER');
         const expiryDateStr = req.body?.expiryDate ? String(req.body.expiryDate) : null;
+        if (!['PASSPORT_SCAN','GAMCA_MEDICAL','POLICE_CLEARANCE','NID','BMET_CARD','OTHER'].includes(docType)) { res.status(400).json({error:'Select a supported document type.'});return; }
+        if (expiryDateStr && !Number.isFinite(Date.parse(expiryDateStr))) { res.status(400).json({error:'Enter a valid document expiry date.'});return; }
+        const bytes=req.file.buffer;
+        const recognized=bytes.subarray(0,4).toString()==='%PDF'||bytes.subarray(0,3).toString('hex')==='ffd8ff'||bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'||(bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP');
+        if(!recognized || !/\.(pdf|png|jpe?g|webp)$/i.test(req.file.originalname)){res.status(400).json({error:'Upload a PDF, PNG, JPEG, or WebP document (maximum 12 MB).'});return;}
+
 
         const saved = savePrivateDocumentFile(req.file.buffer, req.file.originalname);
         const docId = `doc_${crypto.randomUUID().slice(0, 10)}`;
@@ -2745,8 +2756,8 @@ function createApp() {
     }
   );
 
-  // ── COMPANY_REPRESENTATIVE CANDIDATE PORTAL & CV ENGINE ─────────────────────────────────────
-  app.get('/api/agent/overview', requireAuth, requireRole('COMPANY_REPRESENTATIVE'), async (req: AuthRequest, res) => {
+  // ── COMPANY CANDIDATE PORTAL & CV ENGINE ─────────────────────────────────────
+  app.get('/api/agent/overview', requireAuth, requireRole('COMPANY'), async (req: AuthRequest, res) => {
     try {
       const agentId = req.currentUser!.id;
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
@@ -2803,7 +2814,7 @@ function createApp() {
       for (const row of publishedByOcc) {
         const cnt = Number(row.count);
         publishedCount += cnt;
-        byOccupation[row.occupationCode] = cnt;
+        byOccupation[row.occupationCode || 'UNSPECIFIED'] = cnt;
       }
 
       let customerCount = 0;
@@ -2835,7 +2846,7 @@ function createApp() {
   app.get(
     '/api/candidates',
     requireAuth,
-    requireRole('COMPANY_REPRESENTATIVE', 'ADMIN', 'EMPLOYEE'),
+    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
     async (req, res) => {
       try {
         const searchRaw = String(req.query.search || '').trim();
@@ -2949,16 +2960,16 @@ function createApp() {
   app.get(
     '/api/candidates/:id',
     requireAuth,
-    requireRole('COMPANY_REPRESENTATIVE', 'ADMIN', 'EMPLOYEE'),
+    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
         const id = String(req.params.id);
         const requestedComp =
-          req.currentUser!.role !== 'COMPANY_REPRESENTATIVE' && typeof req.query.companyId === 'string'
+          req.currentUser!.role !== 'COMPANY' && typeof req.query.companyId === 'string'
             ? req.query.companyId
             : null;
         const knownCompanyId =
-          req.currentUser!.role === 'COMPANY_REPRESENTATIVE' ? req.currentUser!.companyId : requestedComp;
+          req.currentUser!.role === 'COMPANY' ? req.currentUser!.companyId : requestedComp;
 
         const [workerRows, companyBundle] = await Promise.all([
           db.select().from(workers).where(eq(workers.id, id)).limit(1),
@@ -2990,7 +3001,7 @@ function createApp() {
         const [hiringCompany] = worker.contractedCompanyId
           ? await db.select({ name: companies.nameEn }).from(companies).where(eq(companies.id, worker.contractedCompanyId)).limit(1)
           : [];
-        // Strip internal-only phone/address from COMPANY_REPRESENTATIVE responses
+        // Strip internal-only phone/address from COMPANY responses
         const safeWorker = {
           contractedCompanyId: worker.contractedCompanyId,
           contractedCompanyName: hiringCompany?.name || null,
@@ -3041,7 +3052,7 @@ function createApp() {
   app.post(
     '/api/cv/log',
     requireAuth,
-    requireRole('COMPANY_REPRESENTATIVE', 'ADMIN', 'EMPLOYEE'),
+    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
         const parsed = cvLogSchema.safeParse(req.body);
@@ -3088,15 +3099,15 @@ function createApp() {
     }
   );
 
-  // ── PRIVATE COMPANY_REPRESENTATIVE CUSTOMER DIRECTORY & CENTRAL WHATSAPP CV SHARING ──────────
-  app.get('/api/whatsapp/status', requireAuth, requireRole('COMPANY_REPRESENTATIVE'), (_req, res) => {
+  // ── PRIVATE COMPANY CUSTOMER DIRECTORY & CENTRAL WHATSAPP CV SHARING ──────────
+  app.get('/api/whatsapp/status', requireAuth, requireRole('COMPANY'), (_req, res) => {
     res.json(getCentralGatewayStatus());
   });
 
   app.get(
     '/api/whatsapp/customers',
     requireAuth,
-    requireRole('COMPANY_REPRESENTATIVE'),
+    requireRole('COMPANY'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3153,7 +3164,7 @@ function createApp() {
   app.post(
     '/api/whatsapp/customers',
     requireAuth,
-    requireRole('COMPANY_REPRESENTATIVE'),
+    requireRole('COMPANY'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3238,7 +3249,7 @@ function createApp() {
           .where(eq(agentCustomers.id, id))
           .limit(1);
 
-        queueAudit(agentId, 'COMPANY_REPRESENTATIVE_CUSTOMER_CREATED', 'AgentCustomer', id, {
+        queueAudit(agentId, 'COMPANY_CUSTOMER_CREATED', 'AgentCustomer', id, {
           phoneNumber: normalizedPhone,
           whatsappStatus,
         });
@@ -3261,7 +3272,7 @@ function createApp() {
   app.post(
     '/api/whatsapp/customers/:id/verify',
     requireAuth,
-    requireRole('COMPANY_REPRESENTATIVE'),
+    requireRole('COMPANY'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3315,7 +3326,7 @@ function createApp() {
           .where(eq(agentCustomers.id, id))
           .limit(1);
 
-        queueAudit(agentId, 'COMPANY_REPRESENTATIVE_CUSTOMER_VERIFIED', 'AgentCustomer', id, {
+        queueAudit(agentId, 'COMPANY_CUSTOMER_VERIFIED', 'AgentCustomer', id, {
           whatsappStatus: nextStatus,
         });
 
@@ -3330,7 +3341,7 @@ function createApp() {
   app.delete(
     '/api/whatsapp/customers/:id',
     requireAuth,
-    requireRole('COMPANY_REPRESENTATIVE'),
+    requireRole('COMPANY'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3351,7 +3362,7 @@ function createApp() {
           .delete(agentCustomers)
           .where(and(eq(agentCustomers.id, id), eq(agentCustomers.agentId, agentId)));
 
-        queueAudit(agentId, 'COMPANY_REPRESENTATIVE_CUSTOMER_DELETED', 'AgentCustomer', id);
+        queueAudit(agentId, 'COMPANY_CUSTOMER_DELETED', 'AgentCustomer', id);
         res.json({ ok: true });
       } catch (err) {
         console.error('Delete WhatsApp customer error:', err);
@@ -3363,7 +3374,7 @@ function createApp() {
   app.post(
     '/api/whatsapp/send-cv',
     requireAuth,
-    requireRole('COMPANY_REPRESENTATIVE'),
+    requireRole('COMPANY'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3625,7 +3636,7 @@ async function startStandaloneServer() {
     console.log(`Maktab Placement server listening on http://localhost:${PORT}`);
     // Pre-warm DB connection pool & schema readiness check in background so first API request is instant
     if (isMysqlConfigured(process.env)) {
-      void ensureDatabaseSeeded().catch((err) => {
+      void ensureDatabaseSeeded().then(() => startWorkerContractClock()).catch((err) => {
         console.error('Background database warm-up failed:', err);
       });
     }

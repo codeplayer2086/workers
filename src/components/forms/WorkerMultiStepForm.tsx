@@ -59,7 +59,15 @@ export function WorkerMultiStepForm({
   initialWorker,
   submitting,
   onSubmit,
+  onDirtyChange,
+  approvalWorkflow = false,
+  saveOnly = false,
+  saveLabel = 'Save profile',
 }: {
+  saveOnly?: boolean;
+  saveLabel?: string;
+  onDirtyChange?: (dirty: boolean) => void;
+  approvalWorkflow?: boolean;
   initialWorker?: WorkerDetail;
   submitting: boolean;
   onSubmit: (
@@ -67,7 +75,7 @@ export function WorkerMultiStepForm({
     photos: { faceFile: File | null; fullBodyFile: File | null }
   ) => Promise<void>;
 }) {
-  const [showAdvanced, setShowAdvanced] = useState(Boolean(initialWorker));
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -182,7 +190,7 @@ export function WorkerMultiStepForm({
       document.getElementById('wkr-name-en')?.focus();
       return;
     }
-    if (!form.passportNumber.trim() || form.passportNumber.trim().length < 5) {
+    if (targetStatus !== 'DRAFT' && (!form.passportNumber.trim() || form.passportNumber.trim().length < 5)) {
       setFormError('Valid Passport Number (at least 5 characters) is required.');
       document.getElementById('wkr-passport')?.focus();
       return;
@@ -203,7 +211,7 @@ export function WorkerMultiStepForm({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" onChangeCapture={() => onDirtyChange?.(true)}>
       {formError && (
         <div
           role="alert"
@@ -218,11 +226,10 @@ export function WorkerMultiStepForm({
         <section className="space-y-3 border-b border-slate-100 pb-6">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">
-              Candidate Photographs
+              Worker photos
             </h2>
             <p className="text-xs text-slate-500">
-              Photos are automatically optimized to WebP and stored privately on server storage
-              (outside public web folders).
+              Add a clear face photo and a full-body photo.
             </p>
           </div>
 
@@ -944,6 +951,7 @@ export function WorkerMultiStepForm({
 
         {/* Primary Action Bar */}
         <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-5">
+          {saveOnly ? <button type="button" disabled={submitting} onClick={() => handleSave('DRAFT')} className="rounded-lg bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{submitting ? 'Saving…' : saveLabel}</button> : <>
           {initialWorker?.status === 'REJECTED' && (
             <button
               type="button"
@@ -969,8 +977,9 @@ export function WorkerMultiStepForm({
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-6 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
           >
             <Check className="h-4 w-4" />
-            <span>{submitting ? 'Saving...' : 'Save & Publish'}</span>
+            <span>{submitting ? 'Saving...' : approvalWorkflow ? 'Save & Submit for Review' : 'Save & Publish'}</span>
           </button>
+          </>}
         </div>
       </div>
     </div>

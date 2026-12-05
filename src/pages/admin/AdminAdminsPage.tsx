@@ -152,7 +152,7 @@ export function AdminAdminsPage() {
             Create Administrator Account
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Standard administrators manage workers, staff, companies, and agents. Only the environment-managed Super Admin can manage administrator accounts.
+            Standard administrators manage workers, staff, companies, and companies. Only the environment-managed Super Admin can manage administrator accounts.
           </p>
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-4">
             <input

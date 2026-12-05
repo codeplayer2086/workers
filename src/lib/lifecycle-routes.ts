@@ -1,3 +1,4 @@
+import { completeExpiredWorkerContracts } from './worker-status-service.ts';
 import type { Express } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { z } from 'zod';
@@ -10,6 +11,7 @@ export function installLifecycleRoutes(app: Express) {
   const staff = requireRole('ADMIN','EMPLOYEE');
   app.get('/api/contracts/summary', requireAuth, staff, async (_req,res,next) => {
     try {
+      await completeExpiredWorkerContracts();
       const [rows] = await pool.query<RowDataPacket[]>("SELECT COALESCE(l.status,'pending_contact') AS status,COUNT(*) AS count FROM workers w LEFT JOIN worker_lifecycle l ON l.worker_id=w.id GROUP BY COALESCE(l.status,'pending_contact')");
       res.json(Object.fromEntries(rows.map(row => [row.status, row.count])));
     } catch (error) { next(error); }

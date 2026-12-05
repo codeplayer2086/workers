@@ -46,3 +46,11 @@ export function countdown(state: Pick<LifecycleState, 'countdownDeadline' | 'sto
   const remainingMs = Math.max(0, Date.parse(state.countdownDeadline) - (state.stoppedAt ? Date.parse(state.stoppedAt) : now));
   return { started: true, stopped: !!state.stoppedAt, expired: remainingMs === 0, remainingMs };
 }
+
+// An open problem keeps its original deadline, but prevents automatic success.
+export function completeContractIfDue(state: LifecycleState, now = new Date()): LifecycleState {
+  const deadline = state.countdownDeadline ? Date.parse(state.countdownDeadline) : NaN;
+  if (state.status !== 'contacted' || state.stoppedAt || !Number.isFinite(deadline) || deadline > now.getTime()) return state;
+  const completedAt = new Date(deadline).toISOString();
+  return { ...state, status: 'successful_contract', completedAt, stoppedAt: completedAt, version: state.version + 1 };
+}

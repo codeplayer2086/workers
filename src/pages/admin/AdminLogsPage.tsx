@@ -53,7 +53,7 @@ export function AdminLogsPage() {
                     <th className="px-6 py-3">Worker Code</th>
                     <th className="px-6 py-3">Candidate</th>
                     <th className="px-6 py-3">Company</th>
-                    <th className="px-6 py-3">Agent</th>
+                    <th className="px-6 py-3">Company</th>
                     <th className="px-6 py-3">Language / Format</th>
                     <th className="px-6 py-3 text-right">Timestamp</th>
                   </tr>

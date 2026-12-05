@@ -1,9 +1,13 @@
+import { CompanyLocaleProvider } from './context/CompanyLocaleContext';
 import { ContractLifecyclePage } from './pages/employee/ContractLifecyclePage';
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import type { UserRole } from './lib/validation';
 
+const WorkerOperationsPage = lazy(() => import('./pages/employee/WorkerOperationsPage').then(m => ({ default: m.WorkerOperationsPage })));
+const WorkerWorkspacePage = lazy(() => import('./pages/employee/WorkerWorkspacePage').then(m => ({ default: m.WorkerWorkspacePage })));
+const CompanyPlacementsPage = lazy(() => import('./pages/agent/CompanyPlacementsPage').then(m => ({ default: m.CompanyPlacementsPage })));
 const LoginPage = lazy(() =>
   import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }))
 );
@@ -28,14 +32,8 @@ const AdminLogsPage = lazy(() =>
 const EmployeeOverviewPage = lazy(() =>
   import('./pages/employee/EmployeeOverviewPage').then((m) => ({ default: m.EmployeeOverviewPage }))
 );
-const WorkersDirectoryPage = lazy(() =>
-  import('./pages/employee/WorkersDirectoryPage').then((m) => ({ default: m.WorkersDirectoryPage }))
-);
 const WorkerNewPage = lazy(() =>
   import('./pages/employee/WorkerNewPage').then((m) => ({ default: m.WorkerNewPage }))
-);
-const WorkerEditPage = lazy(() =>
-  import('./pages/employee/WorkerEditPage').then((m) => ({ default: m.WorkerEditPage }))
 );
 const AgentOverviewPage = lazy(() =>
   import('./pages/agent/AgentOverviewPage').then((m) => ({ default: m.AgentOverviewPage }))
@@ -56,6 +54,9 @@ const AgentSendCvPage = lazy(() =>
 );
 const ProfilePage = lazy(() =>
   import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+const CashFlowPage = lazy(() =>
+  import('./pages/employee/CashFlowPage').then((m) => ({ default: m.CashFlowPage }))
 );
 
 function RouteLoadingFallback() {
@@ -118,7 +119,7 @@ function RequireSuperAdmin({ children }: { children: React.ReactElement }) {
 
 export default function App() {
   return (
-    <AuthProvider>
+    <AuthProvider><CompanyLocaleProvider>
       <BrowserRouter>
         <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
@@ -188,7 +189,7 @@ export default function App() {
             path="/employee/workers"
             element={
               <RequireRole roles={['ADMIN', 'EMPLOYEE']}>
-                <WorkersDirectoryPage />
+                <WorkerOperationsPage />
               </RequireRole>
             }
           />
@@ -204,18 +205,21 @@ export default function App() {
             path="/employee/workers/:id/edit"
             element={
               <RequireRole roles={['ADMIN', 'EMPLOYEE']}>
-                <WorkerEditPage />
+                <WorkerWorkspacePage />
               </RequireRole>
             }
           />
 
+          <Route path="/employee/workers/:id" element={<RequireRole roles={['ADMIN','EMPLOYEE']}><WorkerWorkspacePage /></RequireRole>} />
           <Route path="/employee/contracts" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><ContractLifecyclePage /></RequireRole>} />
+          <Route path="/cash-flow" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><CashFlowPage /></RequireRole>} />
 
+          <Route path="/agent/placements" element={<RequireRole roles={['COMPANY']}><CompanyPlacementsPage /></RequireRole>} />
           {/* Agent Candidate Portal & CV Engine Routes */}
           <Route
             path="/agent"
             element={
-              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
+              <RequireRole roles={['COMPANY']}>
                 <AgentOverviewPage />
               </RequireRole>
             }
@@ -223,7 +227,7 @@ export default function App() {
           <Route
             path="/agent/candidates"
             element={
-              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
+              <RequireRole roles={['COMPANY']}>
                 <AgentCandidatesPage />
               </RequireRole>
             }
@@ -231,7 +235,7 @@ export default function App() {
           <Route
             path="/agent/candidates/:id"
             element={
-              <RequireRole roles={['COMPANY_REPRESENTATIVE', 'ADMIN', 'EMPLOYEE']}>
+              <RequireRole roles={['COMPANY', 'ADMIN', 'EMPLOYEE']}>
                 <AgentCandidateDetailPage />
               </RequireRole>
             }
@@ -239,7 +243,7 @@ export default function App() {
           <Route
             path="/agent/send-cv"
             element={
-              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
+              <RequireRole roles={['COMPANY']}>
                 <AgentSendCvPage />
               </RequireRole>
             }
@@ -247,7 +251,7 @@ export default function App() {
           <Route
             path="/agent/customers"
             element={
-              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
+              <RequireRole roles={['COMPANY']}>
                 <AgentCustomersPage />
               </RequireRole>
             }
@@ -255,7 +259,7 @@ export default function App() {
           <Route
             path="/dashboard/agent/customers"
             element={
-              <RequireRole roles={['COMPANY_REPRESENTATIVE']}>
+              <RequireRole roles={['COMPANY']}>
                 <AgentCustomersPage />
               </RequireRole>
             }
@@ -264,7 +268,7 @@ export default function App() {
           <Route
             path="/profile"
             element={
-              <RequireRole roles={['ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE']}>
+              <RequireRole roles={['ADMIN', 'EMPLOYEE', 'COMPANY']}>
                 <ProfilePage />
               </RequireRole>
             }
@@ -274,6 +278,6 @@ export default function App() {
           </Routes>
         </Suspense>
       </BrowserRouter>
-    </AuthProvider>
+    </CompanyLocaleProvider></AuthProvider>
   );
 }

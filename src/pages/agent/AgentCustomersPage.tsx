@@ -1,3 +1,4 @@
+import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -26,6 +27,7 @@ import type { AgentCustomerItem } from '../../types/portal';
 type StatusFilter = 'ALL' | 'VERIFIED' | 'NOT_REGISTERED' | 'UNVERIFIED';
 
 export function AgentCustomersPage() {
+  const { t, isAr } = useCompanyLocale();
   const [customers, setCustomers] = useState<AgentCustomerItem[]>([]);
   const [gatewayConfigured, setGatewayConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -218,15 +220,13 @@ export function AgentCustomersPage() {
 
   return (
     <DashboardShell
-      title="My Householder Customers"
-      breadcrumb="Agent / Private Directory & WhatsApp Sharing"
+      title={t("My Householder Customers")}
+      breadcrumb={t("Company / Private Directory & WhatsApp Sharing")}
       primaryAction={
         <Link
           to="/agent/candidates"
           className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-        >
-          Browse Candidates
-        </Link>
+        >{t("Browse Candidates")}</Link>
       }
     >
       <div className="space-y-6">
@@ -237,13 +237,11 @@ export function AgentCustomersPage() {
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <div>
-              <p className="font-semibold">Direct WhatsApp Share Mode Active</p>
+              <p className="font-semibold">{t("Direct WhatsApp Share Mode Active")}</p>
               <p className="mt-0.5 text-amber-900">
                 Central automated WhatsApp verification and batch dispatch are not connected yet.
                 You can still save householder contacts and click{' '}
-                <span className="font-semibold">Send CV</span> to download branded CVs and open
-                WhatsApp directly.
-              </p>
+                <span className="font-semibold">{t("Send CV")}</span>{t("to download branded CVs and open WhatsApp directly.")}</p>
             </div>
           </div>
         )}
@@ -251,25 +249,25 @@ export function AgentCustomersPage() {
         {/* Top Summary Stats Strip */}
         <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium text-slate-500">Private Contacts</p>
+            <p className="text-xs font-medium text-slate-500">{t("Private Contacts")}</p>
             <p className="mt-1 font-mono-tabular text-2xl font-bold text-slate-900">
               {counts.ALL}
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium text-slate-500">WhatsApp Verified</p>
+            <p className="text-xs font-medium text-slate-500">{t("WhatsApp Verified")}</p>
             <p className="mt-1 font-mono-tabular text-2xl font-bold text-emerald-700">
               {counts.VERIFIED}
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium text-slate-500">Not Registered</p>
+            <p className="text-xs font-medium text-slate-500">{t("Not Registered")}</p>
             <p className="mt-1 font-mono-tabular text-2xl font-bold text-red-700">
               {counts.NOT_REGISTERED}
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium text-slate-500">Total CVs Dispatched</p>
+            <p className="text-xs font-medium text-slate-500">{t("Total CVs Dispatched")}</p>
             <p className="mt-1 font-mono-tabular text-2xl font-bold text-sky-700">
               {customers.reduce(
                 (acc, c) => acc + c.shareLogs.filter((l) => l.status === 'SENT').length,
@@ -285,12 +283,9 @@ export function AgentCustomersPage() {
             <div>
               <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900">
                 <UserPlus className="h-4 w-4 text-sky-600" />
-                <span>Add Householder & Auto-Verify WhatsApp</span>
+                <span>{t("Add Householder & Auto-Verify WhatsApp")}</span>
               </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Contacts saved here are strictly private to your agent account. Verification runs
-                automatically via the platform&apos;s central WhatsApp sender.
-              </p>
+              <p className="mt-0.5 text-xs text-slate-500">{t("Contacts saved here are strictly private to your company account. Verification runs automatically via the platform's central WhatsApp sender.")}</p>
             </div>
           </div>
 
@@ -319,10 +314,10 @@ export function AgentCustomersPage() {
                     <span className="font-mono-tabular">{lastVerificationBanner.phoneDisplay}</span>
                     ) —{' '}
                     {lastVerificationBanner.status === 'VERIFIED'
-                      ? 'Verified on WhatsApp'
+                      ? t("Verified on WhatsApp")
                       : lastVerificationBanner.status === 'NOT_REGISTERED'
-                        ? 'Not Registered on WhatsApp'
-                        : 'Saved as Unverified'}
+                        ? t("Not Registered on WhatsApp")
+                        : t("Saved as Unverified")}
                   </p>
                   {lastVerificationBanner.warning && (
                     <p className="mt-0.5">{lastVerificationBanner.warning}</p>
@@ -332,7 +327,7 @@ export function AgentCustomersPage() {
               <button
                 type="button"
                 onClick={() => setLastVerificationBanner(null)}
-                aria-label="Dismiss verification notice"
+                aria-label={t("Dismiss verification notice")}
                 className="rounded p-1 hover:bg-black/5"
               >
                 <X className="h-3.5 w-3.5" />
@@ -351,16 +346,14 @@ export function AgentCustomersPage() {
 
           <form onSubmit={handleAddCustomer} className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-12">
             <div className="md:col-span-3">
-              <label htmlFor="cust-full-name" className="block text-xs font-semibold text-slate-700">
-                Householder Full Name *
-              </label>
+              <label htmlFor="cust-full-name" className="block text-xs font-semibold text-slate-700">{t("Householder Full Name *")}</label>
               <input
                 id="cust-full-name"
                 type="text"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g. Abdullah Al-Mansoor"
+                placeholder={t("e.g. Abdullah Al-Mansoor")}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
               />
             </div>
@@ -369,9 +362,7 @@ export function AgentCustomersPage() {
               <label
                 htmlFor="cust-country-code"
                 className="block text-xs font-semibold text-slate-700"
-              >
-                Country Code *
-              </label>
+              >{t("Country Code *")}</label>
               <select
                 id="cust-country-code"
                 value={countryCode}
@@ -387,9 +378,7 @@ export function AgentCustomersPage() {
             </div>
 
             <div className="md:col-span-3">
-              <label htmlFor="cust-phone" className="block text-xs font-semibold text-slate-700">
-                WhatsApp Number *
-              </label>
+              <label htmlFor="cust-phone" className="block text-xs font-semibold text-slate-700">{t("WhatsApp Number *")}</label>
               <input
                 id="cust-phone"
                 type="tel"
@@ -410,15 +399,13 @@ export function AgentCustomersPage() {
             </div>
 
             <div className="md:col-span-3">
-              <label htmlFor="cust-notes" className="block text-xs font-semibold text-slate-700">
-                Family / Visa Notes (Optional)
-              </label>
+              <label htmlFor="cust-notes" className="block text-xs font-semibold text-slate-700">{t("Family / Visa Notes (Optional)")}</label>
               <input
                 id="cust-notes"
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Riyadh villa, baby care"
+                placeholder={t("e.g. Riyadh villa, baby care")}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
               />
             </div>
@@ -430,7 +417,7 @@ export function AgentCustomersPage() {
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
-                <span>{submitting ? 'Verifying & Saving...' : 'Add & Verify on WhatsApp'}</span>
+                <span>{submitting ? t("Verifying & Saving...") : t("Add & Verify on WhatsApp")}</span>
               </button>
             </div>
           </form>
@@ -440,20 +427,18 @@ export function AgentCustomersPage() {
         <section className="rounded-xl border border-slate-200 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-              <h2 className="font-display text-base font-bold text-slate-900">
-                Saved Householders
-              </h2>
+              <h2 className="font-display text-base font-bold text-slate-900">{t("Saved Householders")}</h2>
               <div
                 role="group"
-                aria-label="Filter customers by WhatsApp status"
+                aria-label={t("Filter customers by WhatsApp status")}
                 className="flex max-w-full flex-wrap gap-1 rounded-lg bg-slate-100 p-1"
               >
                 {(
                   [
                     ['ALL', 'All'],
-                    ['VERIFIED', 'Verified'],
-                    ['NOT_REGISTERED', 'Not Registered'],
-                    ['UNVERIFIED', 'Unverified'],
+                    ['VERIFIED', t("Verified")],
+                    ['NOT_REGISTERED', t("Not Registered")],
+                    ['UNVERIFIED', t("Unverified")],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -478,7 +463,7 @@ export function AgentCustomersPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, phone, notes..."
+                placeholder={t("Search name, phone, notes...")}
                 className="w-full rounded-lg border border-slate-300 py-1.5 pl-9 pr-3 text-xs"
               />
             </div>
@@ -512,8 +497,8 @@ export function AgentCustomersPage() {
           ) : filteredCustomers.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">
               {customers.length === 0
-                ? 'No householders added yet. Use the form above to add and verify your first customer.'
-                : 'No householders match your search or status filter.'}
+                ? t("No householders added yet. Use the form above to add and verify your first customer.")
+                : t("No householders match your search or status filter.")}
             </div>
           ) : (
             <>
@@ -547,19 +532,13 @@ export function AgentCustomersPage() {
                       <div className="flex items-center justify-between gap-2">
                         {customer.whatsappStatus === 'VERIFIED' ? (
                           <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Verified on WhatsApp
-                          </span>
+                            <CheckCircle2 className="h-3.5 w-3.5" />{t("Verified on WhatsApp")}</span>
                         ) : customer.whatsappStatus === 'NOT_REGISTERED' ? (
                           <span className="inline-flex items-center gap-1 font-semibold text-red-700">
-                            <XCircle className="h-3.5 w-3.5" />
-                            Not Registered
-                          </span>
+                            <XCircle className="h-3.5 w-3.5" />{t("Not Registered")}</span>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
-                            <AlertCircle className="h-3.5 w-3.5" />
-                            Unverified
-                          </span>
+                            <AlertCircle className="h-3.5 w-3.5" />{t("Unverified")}</span>
                         )}
                       </div>
 
@@ -571,7 +550,7 @@ export function AgentCustomersPage() {
                           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                         >
                           <Send className="h-3 w-3" />
-                          <span>Send CV</span>
+                          <span>{t("Send CV")}</span>
                         </button>
 
                         <button
@@ -591,8 +570,8 @@ export function AgentCustomersPage() {
                           aria-label={`Re-verify ${customer.fullName}`}
                           title={
                             gatewayConfigured
-                              ? 'Verify number on central WhatsApp'
-                              : 'Central WhatsApp gateway is offline'
+                              ? t("Verify number on central WhatsApp")
+                              : t("Central WhatsApp gateway is offline")
                           }
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                         >
@@ -601,7 +580,7 @@ export function AgentCustomersPage() {
                               verifyingId === customer.id ? 'animate-spin' : ''
                             }`}
                           />
-                          <span>Re-verify</span>
+                          <span>{t("Re-verify")}</span>
                         </button>
 
                         <button
@@ -624,11 +603,11 @@ export function AgentCustomersPage() {
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                      <th className="px-6 py-3 font-semibold">Householder</th>
-                      <th className="px-4 py-3 font-semibold">WhatsApp Number</th>
-                      <th className="px-4 py-3 font-semibold">Verification Status</th>
-                      <th className="px-4 py-3 text-right font-semibold">CVs Sent</th>
-                      <th className="px-6 py-3 text-right font-semibold">Actions</th>
+                      <th className="px-6 py-3 font-semibold">{t("Householder")}</th>
+                      <th className="px-4 py-3 font-semibold">{t("WhatsApp Number")}</th>
+                      <th className="px-4 py-3 font-semibold">{t("Verification Status")}</th>
+                      <th className="px-4 py-3 text-right font-semibold">{t("CVs Sent")}</th>
+                      <th className="px-6 py-3 text-right font-semibold">{t("Actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -656,19 +635,13 @@ export function AgentCustomersPage() {
                           <td className="px-4 py-3.5 align-top whitespace-nowrap">
                             {customer.whatsappStatus === 'VERIFIED' ? (
                               <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Verified on WhatsApp
-                              </span>
+                                <CheckCircle2 className="h-3.5 w-3.5" />{t("Verified on WhatsApp")}</span>
                             ) : customer.whatsappStatus === 'NOT_REGISTERED' ? (
                               <span className="inline-flex items-center gap-1.5 font-semibold text-red-700">
-                                <XCircle className="h-3.5 w-3.5" />
-                                Not Registered
-                              </span>
+                                <XCircle className="h-3.5 w-3.5" />{t("Not Registered")}</span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700">
-                                <AlertCircle className="h-3.5 w-3.5" />
-                                Unverified
-                              </span>
+                                <AlertCircle className="h-3.5 w-3.5" />{t("Unverified")}</span>
                             )}
                           </td>
                           <td className="px-4 py-3.5 text-right align-top font-mono-tabular font-semibold text-slate-900">
@@ -683,7 +656,7 @@ export function AgentCustomersPage() {
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                               >
                                 <Send className="h-3 w-3" />
-                                <span>Send CV</span>
+                                <span>{t("Send CV")}</span>
                               </button>
 
                               <button
@@ -703,8 +676,8 @@ export function AgentCustomersPage() {
                                 aria-label={`Re-verify ${customer.fullName}`}
                                 title={
                                   gatewayConfigured
-                                    ? 'Verify number on central WhatsApp'
-                                    : 'Central WhatsApp gateway is offline'
+                                    ? t("Verify number on central WhatsApp")
+                                    : t("Central WhatsApp gateway is offline")
                                 }
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                               >
@@ -713,7 +686,7 @@ export function AgentCustomersPage() {
                                     verifyingId === customer.id ? 'animate-spin' : ''
                                   }`}
                                 />
-                                <span>Re-verify</span>
+                                <span>{t("Re-verify")}</span>
                               </button>
 
                               <button
@@ -766,7 +739,7 @@ export function AgentCustomersPage() {
               <button
                 type="button"
                 onClick={() => setHistoryCustomerId(null)}
-                aria-label="Close history drawer"
+                aria-label={t("Close history drawer")}
                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
@@ -776,7 +749,7 @@ export function AgentCustomersPage() {
             <div className="flex-1 space-y-4 overflow-y-auto p-6">
               {historyCustomer.notes && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                  <span className="font-semibold text-slate-900">Notes: </span>
+                  <span className="font-semibold text-slate-900">{t("Notes:")}</span>
                   {historyCustomer.notes}
                 </div>
               )}
@@ -787,9 +760,7 @@ export function AgentCustomersPage() {
                 </h4>
 
                 {historyCustomer.shareLogs.length === 0 ? (
-                  <p className="mt-3 text-xs text-slate-500">
-                    No worker CVs have been sent to this householder yet.
-                  </p>
+                  <p className="mt-3 text-xs text-slate-500">{t("No worker CVs have been sent to this householder yet.")}</p>
                 ) : (
                   <div className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200">
                     {historyCustomer.shareLogs.map((log) => (
@@ -808,14 +779,10 @@ export function AgentCustomersPage() {
                           </div>
                           {log.status === 'SENT' ? (
                             <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Sent
-                            </span>
+                              <CheckCircle2 className="h-3.5 w-3.5" />{t("Sent")}</span>
                           ) : (
                             <span className="inline-flex items-center gap-1 font-semibold text-red-700">
-                              <XCircle className="h-3.5 w-3.5" />
-                              Failed
-                            </span>
+                              <XCircle className="h-3.5 w-3.5" />{t("Failed")}</span>
                           )}
                         </div>
                         {log.errorMsg && (

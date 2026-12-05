@@ -6,7 +6,7 @@ const STORAGE_KEY = 'maktab_employee_lang';
 
 const DICTIONARY = {
   en: {
-    brandSubtitle: 'Dhaka Recruitment Portal',
+    brandSubtitle: 'Mother Overseas Recruitment Portal',
     employeeRole: 'Dhaka Staff',
     navDashboard: 'Dashboard',
     navRegisterWorker: 'Register Worker',
@@ -73,7 +73,7 @@ const DICTIONARY = {
     emptyWorkersTitle: 'No workers registered in this view yet',
     emptyWorkersCta: 'Register First Worker',
     footerLeft: 'Secure · Reliable · Global Opportunities',
-    footerRight: 'Maktab Placement — International Recruitment System',
+    footerRight: 'Mother Overseas — International Recruitment System',
     // Documents page
     documentsTitle: 'Compliance Documents Vault',
     documentsSubtitle: 'Upload, inspect, and track passport, GAMCA medical, and clearance files',
@@ -166,7 +166,7 @@ const DICTIONARY = {
     emptyWorkersTitle: 'لا توجد ملفات عمال في هذا النطاق بعد',
     emptyWorkersCta: 'تسجيل أول عامل',
     footerLeft: 'آمن · موثوق · فرص عالمية',
-    footerRight: 'مكتب بليسمنت — نظام إدارة الاستقدام الدولي',
+    footerRight: 'Mother Overseas — نظام إدارة الاستقدام الدولي',
     // Documents page
     documentsTitle: 'خزينة مستندات الامتثال',
     documentsSubtitle: 'رفع ومتابعة جوازات السفر والفحص الطبي GAMCA وشهادات حسن السيرة',

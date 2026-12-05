@@ -1,14 +1,14 @@
 import { useRef, useState } from 'react';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
-export function WorkerVideo({ workerId }: { workerId: string }) {
+export function WorkerVideo({ workerId, readOnly = false }: { workerId: string; readOnly?: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [missing, setMissing] = useState(false);
   const { user } = useAuth();
   const [version, setVersion] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const manage = user?.role === 'ADMIN' || user?.role === 'EMPLOYEE';
+  const manage = !readOnly && (user?.role === 'ADMIN' || user?.role === 'EMPLOYEE');
   const url = `/api/workers/${encodeURIComponent(workerId)}/video`;
   async function change(file?: File) {
     setBusy(true); setError('');

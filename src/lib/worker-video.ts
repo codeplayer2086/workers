@@ -19,7 +19,7 @@ export function installWorkerVideo(app: Express) {
     const [worker] = await db.select({ id: workers.id }).from(workers).where(eq(workers.id, id)).limit(1);
     return worker ? path.join(root, crypto.createHash('sha256').update(id).digest('hex') + '.mp4') : null;
   };
-  app.get('/api/workers/:id/video', requireAuth, requireRole('ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE'), async (req, res, next) => {
+  app.get('/api/workers/:id/video', requireAuth, requireRole('ADMIN', 'EMPLOYEE', 'COMPANY'), async (req, res, next) => {
     try {
       const file = await locate(String(req.params.id));
       if (!file || !fs.existsSync(file)) { res.sendStatus(404); return; }

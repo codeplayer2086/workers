@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { validateSessionSecret } from './security-utils.ts';
-import type { UserRole } from './validation.ts';
+import { userRoleSchema, type UserRole } from './validation.ts';
 
 export interface SessionPayload {
   userId: string;
@@ -51,7 +51,7 @@ export function verifySessionTokenWithSecret(
     const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload;
     if (
       !parsed.userId ||
-      !parsed.role ||
+      !userRoleSchema.safeParse(parsed.role).success ||
       typeof parsed.tokenVersion !== 'number' ||
       !Number.isInteger(parsed.tokenVersion) ||
       !parsed.exp ||

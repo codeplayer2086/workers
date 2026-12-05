@@ -42,7 +42,7 @@ test('invalid transitions, missing notes, and roles are rejected',()=>{
  assert.throws(()=>planLifecycleTransition(contacted,'report_problem','  ',30,start));
  const problem=planLifecycleTransition(contacted,'report_problem','problem',30,start);
  for(const action of ['solve','unsolved','add_note'] as const)assert.throws(()=>planLifecycleTransition(problem,action,' ',30,start));
- assert.equal(canManageLifecycle('ADMIN'),true);assert.equal(canManageLifecycle('EMPLOYEE'),true);assert.equal(canManageLifecycle('COMPANY_REPRESENTATIVE'),false);
+ assert.equal(canManageLifecycle('ADMIN'),true);assert.equal(canManageLifecycle('EMPLOYEE'),true);assert.equal(canManageLifecycle('COMPANY'),false);
 });
 
 test('custom contact/deadline dates are normalized to UTC and survive problems',()=>{

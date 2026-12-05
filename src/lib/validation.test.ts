@@ -9,7 +9,7 @@ import {
   companyCreateSchema,
   createAdminSchema,
   createAgentCustomerSchema,
-  createAgentSchema,
+  companyAccountSchema,
   selfProfileUpdateSchema,
   sendCvWhatsAppSchema,
   workerInputSchema,
@@ -18,22 +18,22 @@ import {
 } from './validation';
 
 test('RBAC isolates agents strictly to PUBLISHED workers and blocks internal documents', () => {
-  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'PUBLISHED'), true);
-  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'DRAFT'), true);
-  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'UNPUBLISHED'), true);
-  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'CONTRACTED'), true);
-  assert.equal(canUserViewWorker('COMPANY_REPRESENTATIVE', 'REJECTED'), true);
+  assert.equal(canUserViewWorker('COMPANY', 'PUBLISHED'), true);
+  assert.equal(canUserViewWorker('COMPANY', 'DRAFT'), true);
+  assert.equal(canUserViewWorker('COMPANY', 'UNPUBLISHED'), true);
+  assert.equal(canUserViewWorker('COMPANY', 'CONTRACTED'), true);
+  assert.equal(canUserViewWorker('COMPANY', 'REJECTED'), true);
 
   assert.equal(canUserViewWorker('EMPLOYEE', 'DRAFT'), true);
   assert.equal(canUserViewWorker('EMPLOYEE', 'CONTRACTED'), true);
   assert.equal(canUserViewWorker('ADMIN', 'UNPUBLISHED'), true);
   assert.equal(canUserViewWorker('ADMIN', 'REJECTED'), true);
 
-  assert.equal(canUserAccessInternalDocuments('COMPANY_REPRESENTATIVE'), false);
+  assert.equal(canUserAccessInternalDocuments('COMPANY'), false);
   assert.equal(canUserAccessInternalDocuments('EMPLOYEE'), true);
   assert.equal(canUserAccessInternalDocuments('ADMIN'), true);
 
-  assert.equal(canUserEditWorkers('COMPANY_REPRESENTATIVE'), false);
+  assert.equal(canUserEditWorkers('COMPANY'), false);
   assert.equal(canUserManageCompaniesAndAgents('EMPLOYEE'), false);
   assert.equal(canUserManageCompaniesAndAgents('ADMIN'), true);
 });
@@ -44,22 +44,11 @@ test('rejected workers can be filtered and updated through the status endpoint',
   assert.equal(workerStatusChangeSchema.safeParse('CONTRACTED').success, false);
 });
 
-test('createAgentSchema enforces selecting companyId before agent credentials', () => {
-  const missingCompany = createAgentSchema.safeParse({
-    companyId: '',
-    fullName: 'Fahad Al-Harbi',
-    email: 'fahad@agency.sa',
-    password: 'password123',
-  });
-  assert.equal(missingCompany.success, false);
-
-  const valid = createAgentSchema.safeParse({
-    companyId: 'comp_1',
-    fullName: 'Fahad Al-Harbi',
-    email: 'fahad@agency.sa',
-    password: 'password123',
-  });
-  assert.equal(valid.success, true);
+test('company credential configuration requires a valid email and strong password', () => {
+  assert.equal(companyAccountSchema.safeParse({ email: 'bad', password: 'password123' }).success, false);
+  assert.equal(companyAccountSchema.safeParse({ email: 'company@example.com', password: 'company@example.com' }).success, false);
+  assert.equal(companyAccountSchema.safeParse({ email: 'company@example.com', password: 'short' }).success, false);
+  assert.equal(companyAccountSchema.safeParse({ accountId: 'usr_existing', email: 'company@example.com', password: 'Secure-password-2026' }).success, true);
 });
 
 test('workerInputSchema validates mandatory fields and skillsMatrix', () => {
@@ -126,6 +115,8 @@ test('createAgentCustomerSchema and sendCvWhatsAppSchema validate customer and b
 
 test('companyCreateSchema allows empty Arabic name for automatic translation', () => {
   const res = companyCreateSchema.safeParse({
+    email: 'COMPANY@example.com',
+    password: 'Company-secure-2026',
     nameEn: 'Al-Watan Manpower Co.',
     nameAr: '',
     country: 'Saudi Arabia',
@@ -161,9 +152,9 @@ test('adminUpdateUserSchema and selfProfileUpdateSchema enforce password policy'
   });
   assert.equal(emailMatchPwd.success, false);
 
-  const nameMatchPwd = createAgentSchema.safeParse({
+  const nameMatchPwd = companyCreateSchema.safeParse({
     companyId: 'comp_1',
-    fullName: 'Fahad Al-Harbi',
+    nameEn: 'Fahad Al-Harbi',
     email: 'fahad@aljazira.sa',
     password: 'fahad al-harbi',
   });
@@ -190,4 +181,15 @@ test('adminUpdateUserSchema and selfProfileUpdateSchema enforce password policy'
     password: 'StrongAdminPassword!1',
   });
   assert.equal(validAdminCreate.success, true);
+});
+
+
+test('company registration requires credentials and normalizes email', () => {
+  assert.equal(companyCreateSchema.safeParse({ nameEn: 'Example Company' }).success, false);
+  const valid = companyCreateSchema.safeParse({ nameEn: 'Example Company', email: ' Company@Example.com ', password: 'Secure-password-2026' });
+  assert.equal(valid.success, true);
+  if (valid.success) { assert.equal(valid.data.email, 'company@example.com'); assert.equal(valid.data.country, 'Saudi Arabia'); }
+  for (const password of ['short', 'company@example.com', 'Example Company']) {
+    assert.equal(companyCreateSchema.safeParse({ nameEn: 'Example Company', email: 'company@example.com', password }).success, false);
+  }
 });

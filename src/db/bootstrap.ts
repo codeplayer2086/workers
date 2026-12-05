@@ -1,4 +1,7 @@
+import { assertWorkerDatabaseTarget } from '../lib/worker-database-target.ts';
+import { ensureWorkerOperations } from './worker-operations-bootstrap.ts';
 import { ensureLifecycleTables } from './lifecycle-bootstrap.ts';
+import { ensureCashFlowTable } from './cash-flow-bootstrap.ts';
 import { pool } from './index.ts';
 import type { RowDataPacket } from 'mysql2';
 import { workers } from './schema.ts';
@@ -45,7 +48,7 @@ const MYSQL_DDL_STATEMENTS: string[] = [
     full_name VARCHAR(255) NOT NULL,
     email VARCHAR(255) NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role ENUM('ADMIN', 'EMPLOYEE', 'COMPANY_REPRESENTATIVE') NOT NULL,
+    role ENUM('ADMIN', 'EMPLOYEE', 'COMPANY') NOT NULL,
     company_id VARCHAR(64) NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     is_super_admin BOOLEAN NOT NULL DEFAULT FALSE,
@@ -182,9 +185,12 @@ const MYSQL_DDL_STATEMENTS: string[] = [
 ];
 
 export async function ensureMySqlTablesExist(): Promise<void> {
+  assertWorkerDatabaseTarget(process.env);
   for (const stmt of MYSQL_DDL_STATEMENTS) {
     await pool.query(stmt);
   }
+  await ensureCashFlowTable(pool);
+  await ensureWorkerOperations(pool);
 
 
 
@@ -214,16 +220,26 @@ export async function ensureMySqlTablesExist(): Promise<void> {
     await pool.query('ALTER TABLE companies ADD COLUMN cv_header_path TEXT NULL');
   }
   await ensureLifecycleTables();
-  const [conflicts] = await pool.query<RowDataPacket[]>("SELECT company_id, GROUP_CONCAT(id) AS account_ids FROM users WHERE role IN ('AGENT','COMPANY_REPRESENTATIVE') AND is_active = TRUE GROUP BY company_id HAVING COUNT(*) > 1 OR company_id IS NULL");
-  if (conflicts.length) console.warn("Representative uniqueness migration deferred: admin must resolve duplicate assignments. Admin login remains available.");
-  const [[roleColumn]] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM users LIKE 'role'");
-  if (!String(roleColumn.Type).includes("'COMPANY_REPRESENTATIVE'")) {
-  await pool.query("ALTER TABLE users MODIFY role ENUM('ADMIN','EMPLOYEE','AGENT','COMPANY_REPRESENTATIVE') NOT NULL");
+  const [pendingColumn] = await pool.query("SHOW COLUMNS FROM users LIKE 'credentials_pending'");
+  if (Array.isArray(pendingColumn) && !pendingColumn.length) {
+    await pool.query('ALTER TABLE users ADD COLUMN credentials_pending BOOLEAN NOT NULL DEFAULT FALSE');
   }
-  await pool.query("UPDATE users SET role = 'COMPANY_REPRESENTATIVE', token_version = token_version + 1 WHERE role = 'AGENT'");
-  const [representativeColumn] = await pool.query("SHOW COLUMNS FROM users LIKE 'active_representative_company'");
-  if (!conflicts.length && Array.isArray(representativeColumn) && !representativeColumn.length) {
-    await pool.query("ALTER TABLE users ADD COLUMN active_representative_company VARCHAR(64) GENERATED ALWAYS AS (CASE WHEN role = 'COMPANY_REPRESENTATIVE' AND is_active = TRUE THEN company_id ELSE NULL END) STORED, ADD UNIQUE INDEX users_one_active_representative (active_representative_company)");
+  const [[roleColumn]] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM users LIKE 'role'");
+  if (!String(roleColumn.Type).includes("'COMPANY'")) {
+    await pool.query("ALTER TABLE users MODIFY role ENUM('ADMIN','EMPLOYEE','AGENT','COMPANY_REPRESENTATIVE','COMPANY') NOT NULL");
+  }
+  // Only legacy rows are reset. Rerunning bootstrap preserves configured Company accounts.
+  await pool.query("UPDATE users SET role = 'COMPANY', is_active = FALSE, credentials_pending = TRUE, token_version = token_version + 1 WHERE role IN ('AGENT','COMPANY_REPRESENTATIVE')");
+  const [oldColumn] = await pool.query("SHOW COLUMNS FROM users LIKE 'active_representative_company'");
+  if (Array.isArray(oldColumn) && oldColumn.length) {
+    await pool.query('ALTER TABLE users DROP COLUMN active_representative_company');
+  }
+  const [activeColumn] = await pool.query("SHOW COLUMNS FROM users LIKE 'active_company_id'");
+  if (Array.isArray(activeColumn) && !activeColumn.length) {
+    await pool.query("ALTER TABLE users ADD COLUMN active_company_id VARCHAR(64) GENERATED ALWAYS AS (CASE WHEN role = 'COMPANY' AND is_active = TRUE THEN company_id ELSE NULL END) STORED, ADD UNIQUE INDEX users_one_active_company (active_company_id)");
+  }
+  if (String(roleColumn.Type) !== "enum('ADMIN','EMPLOYEE','COMPANY')") {
+    await pool.query("ALTER TABLE users MODIFY role ENUM('ADMIN','EMPLOYEE','COMPANY') NOT NULL");
   }
   const [superAdminRows] = await pool.query("SHOW COLUMNS FROM users LIKE 'is_super_admin'");
   if (Array.isArray(superAdminRows) && superAdminRows.length === 0) {

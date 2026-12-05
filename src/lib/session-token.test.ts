@@ -17,7 +17,7 @@ test('signSessionTokenWithSecret embeds tokenVersion and verifies cleanly', () =
 
 test('verifySessionTokenWithSecret rejects tampered, expired, or legacy tokens without tokenVersion', () => {
   const now = 1_700_000_000_000;
-  const token = signSessionTokenWithSecret('usr_123', 'COMPANY_REPRESENTATIVE', 0, TEST_SECRET, now);
+  const token = signSessionTokenWithSecret('usr_123', 'COMPANY', 0, TEST_SECRET, now);
 
   assert.equal(verifySessionTokenWithSecret(`${token}x`, TEST_SECRET, now + 1000), null);
   assert.equal(
@@ -31,4 +31,13 @@ test('verifySessionTokenWithSecret rejects tampered, expired, or legacy tokens w
   ).toString('base64url');
   const legacySig = crypto.createHmac('sha256', TEST_SECRET).update(legacyData).digest('base64url');
   assert.equal(verifySessionTokenWithSecret(`sess_${legacyData}.${legacySig}`, TEST_SECRET, now), null);
+});
+
+
+test('legacy role sessions are rejected after Company migration', () => {
+  for (const role of ['AGENT', 'COMPANY_REPRESENTATIVE']) {
+    const secret = 'company-migration-test-secret-at-least-32-characters';
+    const token = signSessionTokenWithSecret('user_legacy', role as any, 0, secret);
+    assert.equal(verifySessionTokenWithSecret(token, secret), null);
+  }
 });

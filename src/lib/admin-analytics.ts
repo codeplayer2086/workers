@@ -5,7 +5,7 @@ export interface WorkerAnalyticsInput {
   workerCode: string;
   fullNameEn: string;
   status: WorkerStatus;
-  occupationCode: string;
+  occupationCode: string | null;
   passportExpiryDate: Date | string | null;
   facePhotoPath: string | null;
   fullBodyPhotoPath: string | null;
@@ -20,7 +20,7 @@ export interface CompanyAnalyticsInput {
 }
 
 export interface UserAnalyticsInput {
-  role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY_REPRESENTATIVE';
+  role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY';
   companyId: string | null;
   isActive: boolean;
 }
@@ -140,8 +140,8 @@ export function buildOccupationBreakdown(
 ): OccupationStatItem[] {
   const map = new Map<string, OccupationStatItem>();
   for (const w of workerList) {
-    const existing = map.get(w.occupationCode) ?? {
-      occupationCode: w.occupationCode,
+    const existing = map.get(w.occupationCode || 'UNSPECIFIED') ?? {
+      occupationCode: w.occupationCode || 'UNSPECIFIED',
       total: 0,
       published: 0,
       contracted: 0,
@@ -151,7 +151,7 @@ export function buildOccupationBreakdown(
     if (w.status === 'PUBLISHED') existing.published += 1;
     else if (w.status === 'CONTRACTED') existing.contracted += 1;
     else if (w.status === 'DRAFT') existing.draft += 1;
-    map.set(w.occupationCode, existing);
+    map.set(w.occupationCode || 'UNSPECIFIED', existing);
   }
   return Array.from(map.values()).sort((a, b) => b.total - a.total);
 }
@@ -165,7 +165,7 @@ export function buildCompanyEngagement(
   return companyList
     .map((c) => {
       const agentCount = userList.filter(
-        (u) => u.role === 'COMPANY_REPRESENTATIVE' && u.companyId === c.id && u.isActive
+        (u) => u.role === 'COMPANY' && u.companyId === c.id && u.isActive
       ).length;
       const compDownloads = downloadList.filter((d) => d.companyId === c.id);
       const enExports = compDownloads.filter((d) => d.language === 'EN').length;

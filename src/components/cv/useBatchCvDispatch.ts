@@ -15,6 +15,7 @@ import type {
 } from '../../types/portal';
 
 export interface BatchCvWorkerDispatchResult {
+  placementId?: string;
   workerId: string;
   workerCode: string;
   workerName: string;
@@ -23,6 +24,7 @@ export interface BatchCvWorkerDispatchResult {
 }
 
 export interface DirectShareFileItem {
+  placementId?: string;
   workerId: string;
   workerCode: string;
   workerName: string;
@@ -300,6 +302,7 @@ export function useBatchCvDispatch({
             objectUrlsRef.current.push(objectUrl);
             files.push({
               workerId: detail.id,
+                placementId: detail.placementId,
               workerCode: detail.workerCode,
               workerName:
                 language === 'AR' ? detail.fullNameAr || detail.fullNameEn : detail.fullNameEn,
@@ -311,6 +314,7 @@ export function useBatchCvDispatch({
               method: 'POST',
               body: JSON.stringify({
                 workerId: detail.id,
+                placementId: detail.placementId,
                 language,
                 format,
                 companyId: companyId || undefined,
@@ -414,6 +418,7 @@ export function useBatchCvDispatch({
               method: 'POST',
               body: JSON.stringify({
                 workerId: detail.id,
+                placementId: detail.placementId,
                 customerIds,
                 language,
                 format,
@@ -425,6 +430,7 @@ export function useBatchCvDispatch({
 
             const nextBlock: BatchCvWorkerDispatchResult = {
               workerId: detail.id,
+                placementId: detail.placementId,
               workerCode: detail.workerCode,
               workerName: displayName,
               errorMsg: null,

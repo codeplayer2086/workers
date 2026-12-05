@@ -1,0 +1,21 @@
+.company-worker-profile { display:grid; grid-template-columns:220px minmax(0,1fr); gap:12px; font-size:14px; line-height:1.35; }
+.company-worker-summary,.company-worker-groups>section { min-width:0; padding:12px; border:1px solid #dbe3ef; border-radius:12px; background:white; }
+.company-worker-summary { display:flex; flex-direction:column; align-items:stretch; gap:8px; }
+.company-worker-summary h2 { font-size:18px; font-weight:700; overflow-wrap:anywhere; }
+.company-worker-summary>dl { display:grid; gap:8px; }
+.company-worker-photos { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.company-worker-photos button { height:155px; min-width:0; border:1px solid #dbe3ef; border-radius:8px; overflow:hidden; background:#f1f5f9; }
+.company-worker-groups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; align-content:start; }
+.company-worker-profile h3 { font-weight:700; font-size:15px; margin-bottom:6px; }
+.company-profile-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; }
+.company-worker-profile dt { color:#526177; font-size:14px; }
+.company-worker-profile dd { font-weight:600; overflow-wrap:anywhere; }
+.company-profile-skills { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 12px; }
+.company-profile-skills>div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px; }
+.company-profile-notes { grid-column:1/-1; overflow-wrap:anywhere; }
+.company-profile-page .portal-page-title { margin-bottom:10px; }
+.company-profile-page .portal-page-title h1 { font-size:22px; }
+.company-profile-page .portal-main { padding-top:14px; padding-bottom:14px; }
+.company-profile-content { display:grid; gap:12px; }
+@media(max-width:1100px) { .company-worker-profile { grid-template-columns:190px minmax(0,1fr); } .company-worker-groups { grid-template-columns:1fr; } }
+@media(max-width:640px) { .company-worker-profile { grid-template-columns:1fr; } .company-worker-photos button { height:180px; } .company-worker-groups { grid-template-columns:1fr; } }

@@ -4,6 +4,7 @@ import type {
   VisibleFieldsConfig,
 } from '../db/schema.ts';
 import type { UserRole, WorkerStatus } from '../lib/validation.ts';
+import type { LifecycleState } from '../lib/contract-lifecycle';
 
 export interface PortalUser {
   id: string;
@@ -28,7 +29,8 @@ export interface AdminAgentRow {
   id: string;
   fullName: string;
   email: string;
-  role: 'COMPANY_REPRESENTATIVE';
+  role: 'COMPANY';
+  credentialsPending: boolean;
   companyId: string | null;
   companyNameEn: string | null;
   companyNameAr: string | null;
@@ -79,6 +81,7 @@ export interface Company {
 }
 
 export interface WorkerSummary {
+  lifecycle?: LifecycleState;
   id: string;
   workerCode: string;
   status: WorkerStatus;
@@ -104,6 +107,7 @@ export interface WorkerSummary {
 }
 
 export interface WorkerDetail {
+  placementId?: string;
   id: string;
   workerCode: string;
   status: WorkerStatus;

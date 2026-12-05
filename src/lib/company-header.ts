@@ -11,7 +11,7 @@ import { ensurePrivateStorageDirs, resolvePrivateFilePath } from './image-storag
 
 export function installCompanyHeader(app: Express) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
-  app.post('/api/companies/:id/cv-header', requireAuth, requireRole('ADMIN', 'COMPANY_REPRESENTATIVE'), (req: AuthRequest, res) => {
+  app.post('/api/companies/:id/cv-header', requireAuth, requireRole('ADMIN', 'COMPANY'), (req: AuthRequest, res) => {
     const id = String(req.params.id);
     if (req.currentUser!.role !== 'ADMIN' && req.currentUser!.companyId !== id) {
       res.status(403).json({ error: 'You can only update your own company header' }); return;

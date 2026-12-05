@@ -1,3 +1,5 @@
+import { CompanyAccountSettings } from '../../components/admin/CompanyAccountSettings';
+import { MIN_PASSWORD_LENGTH } from '../../lib/validation';
 import { CompanyHeaderUpload } from '../../components/cv/CompanyHeaderUpload';
 import React, { useEffect, useState } from 'react';
 import { Building2, Palette, Plus, Sparkles, Trash2 } from 'lucide-react';
@@ -22,6 +24,8 @@ export function AdminCompaniesPage() {
   const [newCountry, setNewCountry] = useState('Saudi Arabia');
   const [newLicense, setNewLicense] = useState('');
   const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [creating, setCreating] = useState(false);
   const [newPhone, setNewPhone] = useState('');
   const [newAddress, setNewAddress] = useState('');
 
@@ -98,6 +102,8 @@ export function AdminCompaniesPage() {
 
   const handleCreateCompany = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creating) return;
+    setCreating(true);
     setError(null);
     setFeedback(null);
     try {
@@ -108,7 +114,8 @@ export function AdminCompaniesPage() {
           nameAr: newNameAr,
           country: newCountry,
           licenseNumber: newLicense || null,
-          contactEmail: newEmail || null,
+          email: newEmail,
+          password: newPassword,
           contactPhone: newPhone || null,
           address: newAddress || null,
         }),
@@ -122,12 +129,13 @@ export function AdminCompaniesPage() {
       setArabicManuallyEdited(false);
       setNewLicense('');
       setNewEmail('');
+      setNewPassword('');
       setNewPhone('');
       setNewAddress('');
-      setFeedback(`Registered ${created.nameEn} (${created.nameAr}) with a default CV template.`);
+      setFeedback(`Registered ${created.nameEn} (${created.nameAr}) with its company login. You can upload a CV upper frame below.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create company');
-    }
+    } finally { setCreating(false); }
   };
 
   const handleConfirmDeleteCompany = async () => {
@@ -280,13 +288,20 @@ export function AdminCompaniesPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700">Contact Email</label>
+                <label className="block text-xs font-medium text-slate-700">Company Email *</label>
                 <input
                   type="email"
+                  required
+                  autoComplete="off"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700" htmlFor="company-password">Company Password *</label>
+                <input id="company-password" type="password" required minLength={MIN_PASSWORD_LENGTH} autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                <p className="mt-1 text-xs text-slate-500">At least {MIN_PASSWORD_LENGTH} characters. Used with the company email to sign in.</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700">Contact Phone</label>
@@ -318,9 +333,10 @@ export function AdminCompaniesPage() {
               </button>
               <button
                 type="submit"
+                disabled={creating}
                 className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
               >
-                Create Company & Default CV Template
+                {creating ? 'Creating…' : 'Create Company & Login'}
               </button>
             </div>
           </form>
@@ -363,7 +379,7 @@ export function AdminCompaniesPage() {
                       {comp.nameAr}
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
-                      {comp.country} · {comp.agentCount ?? 0} agents
+                      {comp.country}
                     </p>
                   </div>
                 </button>
@@ -414,6 +430,7 @@ export function AdminCompaniesPage() {
                   </div>
                 </div>
 
+                <CompanyAccountSettings key={`account-${selectedCompany.id}`} company={selectedCompany} />
                 <CompanyHeaderUpload key={selectedCompany.id} company={selectedCompany} onUploaded={cvHeaderPath => setCompanies(prev => prev.map(c => c.id === selectedCompany.id ? { ...c, cvHeaderPath } : c))} />
 
                 {/* Color Palette */}
@@ -605,7 +622,7 @@ export function AdminCompaniesPage() {
             <p className="mt-2 text-xs leading-relaxed text-slate-600">
               This permanently removes this partner company and its CV branding template.{' '}
               {(deleteTarget.agentCount ?? 0) > 0
-                ? `${deleteTarget.agentCount} assigned agent account(s) will also be removed. `
+                ? `${deleteTarget.agentCount} linked company account(s) will also be removed. `
                 : ''}
               Registered workers will stay safely in the central directory.
             </p>

@@ -1,3 +1,4 @@
+import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Download, Eye, LayoutGrid, List, MessageCircle, Search, Send, Users, X } from 'lucide-react';
@@ -11,8 +12,9 @@ import { EDUCATION_LEVELS, OCCUPATIONS, SKILL_LABELS } from '../../lib/cv-dictio
 import type { WorkerDetail, WorkerSummary } from '../../types/portal';
 
 export function AgentCandidatesPage() {
+  const { t, isAr } = useCompanyLocale();
   return (
-    <DashboardShell title="Published Worker Directory" breadcrumb="Agent / Candidate Catalog">
+    <DashboardShell title={t("Published Worker Directory")} breadcrumb={t("Company / Candidate Catalog")}>
       <AgentCandidateCatalog />
     </DashboardShell>
   );
@@ -30,6 +32,7 @@ type Candidate = WorkerSummary & {
 };
 
 export function AgentCandidateCatalog() {
+  const { t, isAr } = useCompanyLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const appliedFilters = searchParams.toString();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -98,7 +101,7 @@ export function AgentCandidateCatalog() {
       <div className="space-y-4">
         <form
           key={appliedFilters}
-          aria-label="Filter published workers"
+          aria-label={t("Filter published workers")}
           onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
@@ -117,97 +120,96 @@ export function AgentCandidateCatalog() {
               <input
                 type="text"
                 name="search" defaultValue={initial('search')}
-                aria-label="Search by name or code"
-                placeholder="Search name or code…"
+                aria-label={t("Search by name or code")}
+                placeholder={t("Search name or code…")}
                 className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-xs"
               />
             </div>
 
-            <input name="nationality" defaultValue={initial('nationality')} aria-label="Nationality filter"
-              placeholder="Any Nationality" className="min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-            <select name="education" defaultValue={initial('education')} aria-label="Education filter"
+            <input name="nationality" defaultValue={initial('nationality')} aria-label={t("Nationality filter")}
+              placeholder={t("Any Nationality")} className="min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            <select name="education" defaultValue={initial('education')} aria-label={t("Education filter")}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-              <option value="">Any Education</option>
-              {Object.entries(EDUCATION_LEVELS).map(([code, labels]) => <option key={code} value={code}>{labels.en}</option>)}
+              <option value="">{t("Any Education")}</option>
+              {Object.entries(EDUCATION_LEVELS).map(([code, labels]) => <option key={code} value={code}>{isAr ? labels.ar : labels.en}</option>)}
             </select>
             <select
-              aria-label="Gender filter"
+              aria-label={t("Gender filter")}
               name="gender" defaultValue={initial('gender')}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
             >
-              <option value="">Any Gender</option>
-              <option value="FEMALE">Female</option>
-              <option value="MALE">Male</option>
+              <option value="">{t("Any Gender")}</option>
+              <option value="FEMALE">{t("Female")}</option>
+              <option value="MALE">{t("Male")}</option>
             </select>
             <select
-              aria-label="Arabic proficiency filter"
+              aria-label={t("Arabic proficiency filter")}
               name="arabicLevel" defaultValue={initial('arabicLevel')}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
             >
-              <option value="">Any Arabic Level</option>
-              <option value="FLUENT">Fluent Arabic</option>
-              <option value="BASIC">Basic Arabic</option>
-              <option value="NO">No Prior Arabic</option>
+              <option value="">{t("Any Arabic Level")}</option>
+              <option value="FLUENT">{t("Fluent Arabic")}</option>
+              <option value="BASIC">{t("Basic Arabic")}</option>
+              <option value="NO">{t("No Prior Arabic")}</option>
             </select>
             <select
-              aria-label="Experience years filter"
+              aria-label={t("Experience years filter")}
               name="minExp" defaultValue={initial('minExp')}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
             >
-              <option value="">Any Experience</option>
-              <option value="1">1+ Years Abroad</option>
-              <option value="2">2+ Years Abroad</option>
-              <option value="4">4+ Years Abroad</option>
+              <option value="">{t("Any Experience")}</option>
+              <option value="1">{t("1+ Years Abroad")}</option>
+              <option value="2">{t("2+ Years Abroad")}</option>
+              <option value="4">{t("4+ Years Abroad")}</option>
             </select>
             <button type="submit" className="portal-action portal-action-primary">
-              <Search size={15} aria-hidden="true" /> Search
-            </button>
+              <Search size={15} aria-hidden="true" />{t("Search")}</button>
           </div>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <details className="min-w-0 flex-1" open={Boolean(initial('occupation') || initial('religion') || initial('maritalStatus') || initial('skill') || initial('minAge') || initial('maxAge')) || undefined}>
-              <summary className="cursor-pointer py-1 text-xs font-semibold text-blue-800">More filters</summary>
+              <summary className="cursor-pointer py-1 text-xs font-semibold text-blue-800">{t("More filters")}</summary>
               <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
                 <select
-                  aria-label="Occupation filter"
+                  aria-label={t("Occupation filter")}
                   name="occupation" defaultValue={initial('occupation')}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                 >
-                  <option value="">All Occupations</option>
+                  <option value="">{t("All Occupations")}</option>
                   {Object.entries(OCCUPATIONS).map(([code, labels]) => (
                     <option key={code} value={code}>
-                      {labels.en}
+                      {isAr ? labels.ar : labels.en}
                     </option>
                   ))}
                 </select>
                 <select
-                  aria-label="Religion filter"
+                  aria-label={t("Religion filter")}
                   name="religion" defaultValue={initial('religion')}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                 >
-                  <option value="">Any Religion</option>
-                  <option value="MUSLIM">Muslim</option>
-                  <option value="NON_MUSLIM">Non-Muslim</option>
+                  <option value="">{t("Any Religion")}</option>
+                  <option value="MUSLIM">{t("Muslim")}</option>
+                  <option value="NON_MUSLIM">{t("Non-Muslim")}</option>
                 </select>
                 <select
-                  aria-label="Marital status filter"
+                  aria-label={t("Marital status filter")}
                   name="maritalStatus" defaultValue={initial('maritalStatus')}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                 >
-                  <option value="">Any Marital Status</option>
-                  <option value="SINGLE">Single</option>
-                  <option value="MARRIED">Married</option>
-                  <option value="DIVORCED">Divorced</option>
-                  <option value="WIDOWED">Widowed</option>
+                  <option value="">{t("Any Marital Status")}</option>
+                  <option value="SINGLE">{t("Single")}</option>
+                  <option value="MARRIED">{t("Married")}</option>
+                  <option value="DIVORCED">{t("Divorced")}</option>
+                  <option value="WIDOWED">{t("Widowed")}</option>
                 </select>
                 <select
-                  aria-label="Domestic skill filter"
+                  aria-label={t("Domestic skill filter")}
                   name="skill" defaultValue={initial('skill')}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                 >
-                  <option value="">Any Specific Skill</option>
+                  <option value="">{t("Any Specific Skill")}</option>
                   {SKILL_LABELS.map((s) => (
                     <option key={s.key} value={s.key}>
-                      Has Skill: {s.en}
+                      Has Skill: {isAr ? s.ar : s.en}
                     </option>
                   ))}
                 </select>
@@ -217,8 +219,8 @@ export function AgentCandidateCatalog() {
                     min={18}
                     max={60}
                     name="minAge" defaultValue={initial('minAge')}
-                    aria-label="Minimum age"
-                    placeholder="Min age"
+                    aria-label={t("Minimum age")}
+                    placeholder={t("Min age")}
                     className="w-1/2 rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
                   />
                   <input
@@ -226,23 +228,23 @@ export function AgentCandidateCatalog() {
                     min={18}
                     max={60}
                     name="maxAge" defaultValue={initial('maxAge')}
-                    aria-label="Maximum age"
-                    placeholder="Max age"
+                    aria-label={t("Maximum age")}
+                    placeholder={t("Max age")}
                     className="w-1/2 rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
                   />
                 </div>
               </div>
             </details>
-            <button type="reset" onClick={() => setSearchParams({})} className="portal-action">Reset</button>
+            <button type="reset" onClick={() => setSearchParams({})} className="portal-action">{t("Reset")}</button>
           </div>
         </form>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="portal-panel-heading"><Users size={22} aria-hidden="true" />Published Worker Directory</h2>
+          <h2 className="portal-panel-heading"><Users size={22} aria-hidden="true" />{t("Published Worker Directory")}</h2>
           <div className="flex flex-wrap items-center gap-2">
-            {!loading && !error && <p aria-live="polite" className="text-xs text-slate-600">Showing {Math.min(limit, candidates.length)} of {candidates.length} workers</p>}
-            <button type="button" aria-label="Grid view" aria-pressed={viewMode === 'grid'} className={'portal-action ' + (viewMode === 'grid' ? 'portal-action-primary' : '')} onClick={() => setViewMode('grid')}><LayoutGrid size={16} /></button>
-            <button type="button" aria-label="List view" aria-pressed={viewMode === 'list'} className={'portal-action ' + (viewMode === 'list' ? 'portal-action-primary' : '')} onClick={() => setViewMode('list')}><List size={16} /></button>
+            {!loading && !error && <p aria-live="polite" className="text-xs text-slate-600">{t("Showing")} {Math.min(limit, candidates.length)} of {candidates.length} workers</p>}
+            <button type="button" aria-label={t("Grid view")} aria-pressed={viewMode === 'grid'} className={'portal-action ' + (viewMode === 'grid' ? 'portal-action-primary' : '')} onClick={() => setViewMode('grid')}><LayoutGrid size={16} /></button>
+            <button type="button" aria-label={t("List view")} aria-pressed={viewMode === 'list'} className={'portal-action ' + (viewMode === 'list' ? 'portal-action-primary' : '')} onClick={() => setViewMode('list')}><List size={16} /></button>
           </div>
         </div>
         {whatsAppError && (
@@ -262,9 +264,7 @@ export function AgentCandidateCatalog() {
           </div>
         ) : candidates.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-12 text-center">
-            <p className="text-sm font-medium text-slate-700">
-              No published candidates match the selected criteria.
-            </p>
+            <p className="text-sm font-medium text-slate-700">{t("No published candidates match the selected criteria.")}</p>
           </div>
         ) : (
           <div className={viewMode === 'grid' ? 'grid gap-3 md:grid-cols-2 xl:grid-cols-3' : 'grid gap-2'}>
@@ -293,9 +293,7 @@ export function AgentCandidateCatalog() {
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="flex h-full items-center justify-center text-xs text-slate-400">
-                          No Photo
-                        </div>
+                        <div className="flex h-full items-center justify-center text-xs text-slate-400">{t("No Photo")}</div>
                       )}
                     </div>
 
@@ -317,7 +315,7 @@ export function AgentCandidateCatalog() {
                             aria-label={`Select ${c.fullNameEn} (${c.workerCode}) for Send CV`}
                             className="h-3.5 w-3.5 rounded border-slate-300 text-sky-700"
                           />
-                          <span>Select</span>
+                          <span>{t("Select")}</span>
                         </label>
                       </div>
                       <h3 className="mt-0.5 break-words font-display text-base font-bold text-slate-900">
@@ -333,7 +331,7 @@ export function AgentCandidateCatalog() {
                         </p>
                         {c.educationCode && <p>{EDUCATION_LEVELS[c.educationCode]?.en ?? c.educationCode}</p>}
                         <p className="font-mono-tabular">
-                          {experienceYears > 0 ? `${experienceYears} yrs GCC / abroad` : 'No experience'}
+                          {experienceYears > 0 ? `${experienceYears} yrs GCC / abroad` : t("No experience")}
                         </p>
                         {((c.englishLevel && c.englishLevel !== 'NO') || (c.arabicLevel && c.arabicLevel !== 'NO')) && (
                           <p>{[c.englishLevel && c.englishLevel !== 'NO' && 'English', c.arabicLevel && c.arabicLevel !== 'NO' && 'Arabic'].filter(Boolean).join(', ')}</p>
@@ -349,8 +347,8 @@ export function AgentCandidateCatalog() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                  <Link to={'/agent/candidates/' + c.id} className="portal-action whitespace-nowrap shrink-0"><Eye size={15} aria-hidden="true" /> View Profile</Link>
-                  <Link to={'/agent/candidates/' + c.id + '?view=cv'} className="portal-action portal-action-primary whitespace-nowrap shrink-0"><Download size={15} aria-hidden="true" /> Open CV</Link>
+                  <Link to={'/agent/candidates/' + c.id} className="portal-action whitespace-nowrap shrink-0"><Eye size={15} aria-hidden="true" />{t("View Profile")}</Link>
+                  <Link to={'/agent/candidates/' + c.id + '?view=cv'} className="portal-action portal-action-primary whitespace-nowrap shrink-0"><Download size={15} aria-hidden="true" />{t("Open CV")}</Link>
                   <button
                     type="button"
                     aria-busy={loadingWhatsAppId === c.id}
@@ -369,20 +367,20 @@ export function AgentCandidateCatalog() {
         )}
         {!loading && !error && limit < candidates.length && (
           <div className="text-center">
-            <button type="button" className="portal-action" onClick={() => setLimit((value) => value + 12)}>Show more workers</button>
+            <button type="button" className="portal-action" onClick={() => setLimit((value) => value + 12)}>{t("Show more workers")}</button>
           </div>
         )}
 
         {selectedWorkerIds.length > 0 && (
           <div
             role="region"
-            aria-label="Selected workers batch actions"
+            aria-label={t("Selected workers batch actions")}
             className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-white shadow-lg"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="font-mono-tabular text-xs font-bold text-white whitespace-nowrap">
                 {selectedWorkerIds.length}{' '}
-                {selectedWorkerIds.length === 1 ? 'worker' : 'workers'} selected
+                {selectedWorkerIds.length === 1 ? 'worker' : t("workers")} selected
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
                 {selectedCandidates.slice(0, 4).map((c) => (
@@ -413,16 +411,14 @@ export function AgentCandidateCatalog() {
                 type="button"
                 onClick={() => setSelectedWorkerIds([])}
                 className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
-              >
-                Clear
-              </button>
+              >{t("Clear")}</button>
               <button
                 type="button"
                 onClick={handleLaunchBatchSendCv}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0"
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>Send CV to Clients</span>
+                <span>{t("Send CV to Clients")}</span>
               </button>
             </div>
           </div>

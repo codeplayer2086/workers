@@ -1,3 +1,4 @@
+import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import React from 'react';
 import {
   CheckCircle2,
@@ -25,6 +26,7 @@ export function BatchCvResultsPanel({
   onRetryFailedWorker,
   retrying = false,
 }: BatchCvResultsPanelProps) {
+  const { t } = useCompanyLocale();
   if (!directShareState && !workerResults) return null;
 
   return (
@@ -76,7 +78,7 @@ export function BatchCvResultsPanel({
                       className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                     >
                       <Download className="h-3 w-3" />
-                      <span>Download</span>
+                      <span>{t("Download")}</span>
                     </a>
                   </div>
                 ))}
@@ -103,7 +105,7 @@ export function BatchCvResultsPanel({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  <span>Open WhatsApp</span>
+                  <span>{t("Open WhatsApp")}</span>
                 </a>
               </div>
             ))}
@@ -120,7 +122,7 @@ export function BatchCvResultsPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold text-slate-900">
               Dispatch Results ({workerResults.length}{' '}
-              {workerResults.length === 1 ? 'worker' : 'workers'})
+              {workerResults.length === 1 ? 'worker' : t("workers")})
             </p>
             <div className="font-mono-tabular text-[11px] text-slate-600">
               {workerResults.reduce(
@@ -184,14 +186,10 @@ export function BatchCvResultsPanel({
                         </div>
                         {r.status === 'SENT' ? (
                           <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 whitespace-nowrap shrink-0">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Sent
-                          </span>
+                            <CheckCircle2 className="h-3.5 w-3.5" />{t("Sent")}</span>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-semibold text-red-700 whitespace-nowrap shrink-0">
-                            <XCircle className="h-3.5 w-3.5" />
-                            Failed
-                          </span>
+                            <XCircle className="h-3.5 w-3.5" />{t("Failed")}</span>
                         )}
                       </div>
                     ))}

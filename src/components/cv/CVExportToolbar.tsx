@@ -10,14 +10,12 @@ export function CVExportToolbar({
   workerCode,
   companyId,
   language,
-  onLanguageChange,
   cvRef,
 }: {
   workerId: string;
   workerCode: string;
   companyId?: string;
   language: CvLang;
-  onLanguageChange: (lang: CvLang) => void;
   cvRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const [exporting, setExporting] = useState<'PNG' | 'PDF' | null>(null);
@@ -62,39 +60,6 @@ export function CVExportToolbar({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5">
-      {/* Strict EN / AR Segmented Language Toggle */}
-      <div className="flex items-center gap-3">
-        <span className="text-xs font-medium text-slate-500">CV Language</span>
-        <div
-          role="group"
-          aria-label="CV Language Switcher"
-          className="inline-flex rounded-lg bg-slate-100 p-1"
-        >
-          <button
-            type="button"
-            onClick={() => onLanguageChange('EN')}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              language === 'EN'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            English CV
-          </button>
-          <button
-            type="button"
-            onClick={() => onLanguageChange('AR')}
-            className={`font-arabic rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              language === 'AR'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            السيرة الذاتية بالعربية
-          </button>
-        </div>
-      </div>
-
       {/* Export Buttons */}
       <div className="flex flex-wrap items-center gap-2.5">
         {exportError && (

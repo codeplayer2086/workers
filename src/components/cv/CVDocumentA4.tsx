@@ -44,7 +44,7 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
   const showSalary = template?.showSalary !== false;
   const border = layout === 'CV' ? '#32b9ef' : '#777';
   const nationality = getNationalityLabel(c.nationality, c.gender, language);
-  const age = c.age ?? calculateAge(c.dateOfBirth);
+  const age = c.dateOfBirth ? c.age ?? calculateAge(c.dateOfBirth) : '—';
   const salary = c.expectedSalarySar == null ? '—' : `${c.expectedSalarySar} SAR`;
   const notes = ar ? c.notesAr || c.notesEn : c.notesEn;
   const occupation = getOccupationLabel(c.occupationCode, language);
