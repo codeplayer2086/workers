@@ -1,5 +1,6 @@
+import { formatDateTime } from '../../lib/date-format';
 import { useCompanyLocale } from '../../context/CompanyLocaleContext';
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -15,13 +16,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
+import { AgentCustomerForm, type SavedAgentCustomer } from '../../components/common/AgentCustomerForm';
 import { SendCvWhatsAppModal } from '../../components/cv/SendCvWhatsAppModal';
 import { apiFetch } from '../../lib/api';
-import {
-  formatNormalizedPhoneDisplay,
-  normalizeWhatsAppPhone,
-  WHATSAPP_COUNTRY_CODES,
-} from '../../lib/whatsapp-utils';
+import { formatNormalizedPhoneDisplay } from '../../lib/whatsapp-utils';
 import type { AgentCustomerItem } from '../../types/portal';
 
 type StatusFilter = 'ALL' | 'VERIFIED' | 'NOT_REGISTERED' | 'UNVERIFIED';
@@ -33,13 +31,6 @@ export function AgentCustomersPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Add Customer Form State
-  const [fullName, setFullName] = useState('');
-  const [countryCode, setCountryCode] = useState('+966');
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [notes, setNotes] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
   const [lastVerificationBanner, setLastVerificationBanner] = useState<{
     customerName: string;
     phoneDisplay: string;
@@ -82,57 +73,18 @@ export function AgentCustomersPage() {
     void loadCustomers();
   }, []);
 
-  const normalizedPreview = useMemo(() => {
-    if (!phoneNumber.trim()) return null;
-    try {
-      const normalized = normalizeWhatsAppPhone(countryCode, phoneNumber);
-      return formatNormalizedPhoneDisplay(countryCode, normalized);
-    } catch {
-      return null;
-    }
-  }, [countryCode, phoneNumber]);
+  const addToDirectory = (customer: AgentCustomerItem) => {
+    setCustomers(prev => [customer, ...prev.filter(entry => entry.id !== customer.id)]);
+  };
 
-  const handleAddCustomer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setActionFeedback(null);
-    setLastVerificationBanner(null);
-    setSubmitting(true);
-
-    try {
-      const res = await apiFetch<{
-        customer: AgentCustomerItem;
-        whatsappStatus: 'VERIFIED' | 'NOT_REGISTERED' | 'UNVERIFIED';
-        gatewayWarning: string | null;
-      }>('/api/whatsapp/customers', {
-        method: 'POST',
-        body: JSON.stringify({
-          fullName: fullName.trim(),
-          countryCode,
-          phoneNumber: phoneNumber.trim(),
-          notes: notes.trim() || null,
-        }),
-      });
-
-      setCustomers((prev) => [res.customer, ...prev]);
-      setLastVerificationBanner({
-        customerName: res.customer.fullName,
-        phoneDisplay: formatNormalizedPhoneDisplay(
-          res.customer.countryCode,
-          res.customer.phoneNumber
-        ),
-        status: res.whatsappStatus,
-        warning: res.gatewayWarning,
-      });
-
-      setFullName('');
-      setPhoneNumber('');
-      setNotes('');
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to add householder');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleCustomerSaved = ({ customer, whatsappStatus, gatewayWarning }: SavedAgentCustomer) => {
+    addToDirectory(customer);
+    setLastVerificationBanner({
+      customerName: customer.fullName,
+      phoneDisplay: formatNormalizedPhoneDisplay(customer.countryCode, customer.phoneNumber),
+      status: whatsappStatus,
+      warning: gatewayWarning,
+    });
   };
 
   const handleReverify = async (customer: AgentCustomerItem) => {
@@ -335,92 +287,10 @@ export function AgentCustomersPage() {
             </div>
           )}
 
-          {formError && (
-            <div
-              role="alert"
-              className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800"
-            >
-              {formError}
-            </div>
-          )}
-
-          <form onSubmit={handleAddCustomer} className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-12">
-            <div className="md:col-span-3">
-              <label htmlFor="cust-full-name" className="block text-xs font-semibold text-slate-700">{t("Householder Full Name *")}</label>
-              <input
-                id="cust-full-name"
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder={t("e.g. Abdullah Al-Mansoor")}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
-              />
-            </div>
-
-            <div className="md:col-span-3">
-              <label
-                htmlFor="cust-country-code"
-                className="block text-xs font-semibold text-slate-700"
-              >{t("Country Code *")}</label>
-              <select
-                id="cust-country-code"
-                value={countryCode}
-                onChange={(e) => setCountryCode(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-tabular text-xs text-slate-900"
-              >
-                {WHATSAPP_COUNTRY_CODES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.code} · {c.country}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="md:col-span-3">
-              <label htmlFor="cust-phone" className="block text-xs font-semibold text-slate-700">{t("WhatsApp Number *")}</label>
-              <input
-                id="cust-phone"
-                type="tel"
-                required
-                value={phoneNumber}
-                onChange={(e) => setPhoneNumber(e.target.value)}
-                placeholder={
-                  WHATSAPP_COUNTRY_CODES.find((c) => c.code === countryCode)?.example ||
-                  '50 123 4567'
-                }
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-xs text-slate-900"
-              />
-              {normalizedPreview && (
-                <p className="mt-1 font-mono-tabular text-[11px] text-slate-500">
-                  Normalized: {normalizedPreview}
-                </p>
-              )}
-            </div>
-
-            <div className="md:col-span-3">
-              <label htmlFor="cust-notes" className="block text-xs font-semibold text-slate-700">{t("Family / Visa Notes (Optional)")}</label>
-              <input
-                id="cust-notes"
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder={t("e.g. Riyadh villa, baby care")}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
-              />
-            </div>
-
-            <div className="flex justify-end md:col-span-12">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                <span>{submitting ? t("Verifying & Saving...") : t("Add & Verify on WhatsApp")}</span>
-              </button>
-            </div>
-          </form>
+          <AgentCustomerForm
+            onSubmitStart={() => { setActionFeedback(null); setLastVerificationBanner(null); }}
+            onSaved={handleCustomerSaved}
+          />
         </section>
 
         {/* Searchable Customer Directory Table */}
@@ -789,7 +659,7 @@ export function AgentCustomersPage() {
                           <p className="mt-1 text-[11px] text-red-700">{log.errorMsg}</p>
                         )}
                         <p className="mt-1 font-mono-tabular text-[11px] text-slate-400">
-                          {new Date(log.sentAt).toLocaleString()}
+                          {formatDateTime(log.sentAt)}
                         </p>
                       </div>
                     ))}
@@ -825,6 +695,7 @@ export function AgentCustomersPage() {
       <SendCvWhatsAppModal
         isOpen={sendModalCustomerIds !== null}
         onClose={() => setSendModalCustomerIds(null)}
+        onCustomerAdded={addToDirectory}
         preselectedCustomerIds={sendModalCustomerIds ?? []}
         onSent={() => {
           void loadCustomers();

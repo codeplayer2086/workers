@@ -1,3 +1,4 @@
+import { formatCalendarDate } from '../../lib/date-format';
 import type { ReactNode } from 'react';
 import type { CompanyCvTemplate, WorkerDetail } from '../../types/portal';
 import { useCompanyLocale } from '../../context/CompanyLocaleContext';
@@ -13,7 +14,6 @@ export function CompanyWorkerProfile({ candidate: w, template, onPhoto }: { cand
   const visible = template?.visibleFields;
   const name = isAr ? w.fullNameAr || w.fullNameEn : w.fullNameEn;
   const years = getWorkerExperienceYears(w);
-  const date = (value: string | null) => value ? new Date(value).toLocaleDateString(isAr ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB') : p.notSpecified;
   const field = (label: string, value: ReactNode, identifier = false) => <div key={label}><dt>{label}</dt><dd dir={identifier ? 'ltr' : undefined}>{value ?? p.notSpecified}</dd></div>;
   return <section aria-label={p.profileView} className="company-worker-profile" dir={isAr ? 'rtl' : 'ltr'}>
     <aside className="company-worker-summary">
@@ -27,14 +27,14 @@ export function CompanyWorkerProfile({ candidate: w, template, onPhoto }: { cand
     </aside>
     <div className="company-worker-groups">
       <section><h3>{p.basicInfo}</h3><dl className="company-profile-fields">
-        {field(c.age,w.dateOfBirth ? `${w.age ?? calculateAge(w.dateOfBirth)} ${c.yearsOld}` : p.notSpecified)}{field(c.dateOfBirth,date(w.dateOfBirth))}
+        {field(c.age,w.dateOfBirth ? `${w.age ?? calculateAge(w.dateOfBirth)} ${c.yearsOld}` : p.notSpecified)}{field(c.dateOfBirth,formatCalendarDate(w.dateOfBirth, p.notSpecified))}
         {field(c.nationality,getNationalityLabel(w.nationality,w.gender,lang))}{field(c.religion,getReligionLabel(w.religion,w.gender,lang))}
         {field(c.maritalStatus,getMaritalStatusLabel(w.maritalStatus,w.gender,lang))}{visible?.children !== false && field(c.children,w.childrenCount)}
         {visible?.height !== false && field(c.height,w.heightCm ? `${w.heightCm} ${c.cm}` : p.notSpecified)}{visible?.weight !== false && field(c.weight,w.weightKg ? `${w.weightKg} ${c.kg}` : p.notSpecified)}
         {visible?.placeOfBirth !== false && field(c.placeOfBirth,(isAr ? w.placeOfBirthAr || w.placeOfBirthEn : w.placeOfBirthEn) || p.notSpecified)}
       </dl></section>
       {template?.showPassportNumber !== false && <section><h3>{p.identificationDetails}</h3><dl className="company-profile-fields">
-        {field(c.passportNumber,w.passportNumber,true)}{field(c.passportIssueDate,date(w.passportIssueDate))}{field(c.passportExpiryDate,date(w.passportExpiryDate))}
+        {field(c.passportNumber,w.passportNumber,true)}{field(c.passportIssueDate,formatCalendarDate(w.passportIssueDate, p.notSpecified))}{field(c.passportExpiryDate,formatCalendarDate(w.passportExpiryDate, p.notSpecified))}
         {template?.showBorderAndIqama !== false && <>{field(c.iqamaNumber,w.iqamaNumber || p.notSpecified,true)}{field(c.borderNumber,w.borderNumber || p.notSpecified,true)}</>}
       </dl></section>}
       <section><h3>{p.educationAndExperience}</h3><dl className="company-profile-fields">

@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Search,
   Send,
+  UserPlus,
   X,
   XCircle,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ import type {
   WorkerDetail,
   WorkerSummary,
 } from '../../types/portal';
+import { AddCustomerDialog, type SavedAgentCustomer } from '../common/AgentCustomerForm';
 import { BatchCvResultsPanel } from './BatchCvResultsPanel';
 import { CVDocumentA4 } from './CVDocumentA4';
 import { useBatchCvDispatch } from './useBatchCvDispatch';
@@ -41,17 +43,23 @@ interface SendCvWhatsAppModalProps {
   companyOverride?: Company | null;
   templateOverride?: CompanyCvTemplate | null;
   preselectedCustomerIds?: string[];
+  onCustomerAdded?: (customer: AgentCustomerItem) => void;
   onSent?: () => void;
 }
+
+const noSelection: string[] = [];
+const canReceiveCv = (customer: AgentCustomerItem, gatewayConfigured: boolean) =>
+  gatewayConfigured ? customer.whatsappStatus === 'VERIFIED' : customer.whatsappStatus !== 'NOT_REGISTERED';
 
 export function SendCvWhatsAppModal({
   isOpen,
   onClose,
   worker = null,
-  preselectedWorkerIds = [],
+  preselectedWorkerIds = noSelection,
   companyOverride = null,
   templateOverride = null,
-  preselectedCustomerIds = [],
+  preselectedCustomerIds = noSelection,
+  onCustomerAdded,
   onSent,
 }: SendCvWhatsAppModalProps) {
   const { t } = useCompanyLocale();
@@ -74,6 +82,8 @@ export function SendCvWhatsAppModal({
 
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>(preselectedCustomerIds);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [addingCustomer, setAddingCustomer] = useState(false);
+  const [addedCustomer, setAddedCustomer] = useState<AgentCustomerItem | null>(null);
   const [language] = useState<CvLang>('EN');
   const [format, setFormat] = useState<'PDF' | 'PNG'>('PDF');
   const [caption, setCaption] = useState('');
@@ -127,11 +137,14 @@ export function SendCvWhatsAppModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
     resetOutputs();
     setCopiedCaption(false);
     setSelectedCustomerIds(preselectedCustomerIds);
     setWorkerSearch('');
     setCustomerSearch('');
+    setAddingCustomer(false);
+    setAddedCustomer(null);
 
     setLoadingCustomers(true);
     apiFetch<{
@@ -139,13 +152,14 @@ export function SendCvWhatsAppModal({
       customers: AgentCustomerItem[];
     }>('/api/whatsapp/customers')
       .then((res) => {
+        if (!active) return;
         setCustomers(res.customers);
         setGatewayConfigured(res.gateway.configured);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to load householder contacts');
+        if (active) setError(err instanceof Error ? err.message : 'Failed to load householder contacts');
       })
-      .finally(() => setLoadingCustomers(false));
+      .finally(() => { if (active) setLoadingCustomers(false); });
 
     if (worker) {
       seedWorkerDetail(worker);
@@ -156,7 +170,8 @@ export function SendCvWhatsAppModal({
       setSelectedWorkerIds(preselectedWorkerIds);
       loadPublishedWorkers(preselectedWorkerIds);
     }
-  }, [isOpen, worker?.id, preselectedWorkerIds]);
+    return () => { active = false; };
+  }, [isOpen, worker?.id, preselectedWorkerIds, preselectedCustomerIds]);
 
   const handleEnableMultiWorkerMode = () => {
     setMultiWorkerMode(true);
@@ -219,28 +234,37 @@ export function SendCvWhatsAppModal({
   }, [publishedWorkers, workerSearch]);
 
   const eligibleCustomers = useMemo(
-    () =>
-      gatewayConfigured
-        ? customers.filter((c) => c.whatsappStatus === 'VERIFIED')
-        : customers.filter((c) => c.whatsappStatus !== 'NOT_REGISTERED'),
+    () => customers.filter(customer => canReceiveCv(customer, gatewayConfigured)),
     [customers, gatewayConfigured]
   );
 
-  const filteredEligibleCustomers = useMemo(() => {
+  const filteredCustomers = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
-    if (!q) return eligibleCustomers;
-    return eligibleCustomers.filter(
+    if (!q) return customers;
+    return customers.filter(
       (c) =>
         c.fullName.toLowerCase().includes(q) ||
         c.phoneNumber.includes(q) ||
         (c.notes || '').toLowerCase().includes(q)
     );
-  }, [eligibleCustomers, customerSearch]);
+  }, [customers, customerSearch]);
 
   const selectedCustomers = useMemo(
     () => eligibleCustomers.filter((c) => selectedCustomerIds.includes(c.id)),
     [eligibleCustomers, selectedCustomerIds]
   );
+  const visibleEligibleCustomers = filteredCustomers.filter(customer => canReceiveCv(customer, gatewayConfigured));
+
+  function handleCustomerAdded({ customer }: SavedAgentCustomer) {
+    setCustomers(prev => [customer, ...prev.filter(entry => entry.id !== customer.id)]);
+    setCustomerSearch('');
+    if (canReceiveCv(customer, gatewayConfigured)) {
+      setSelectedCustomerIds(prev => prev.includes(customer.id) ? prev : [...prev, customer.id]);
+    }
+    setAddedCustomer(customer);
+    setAddingCustomer(false);
+    onCustomerAdded?.(customer);
+  }
 
   const toggleWorker = (id: string) => {
     setSelectedWorkerIds((prev) =>
@@ -262,7 +286,7 @@ export function SendCvWhatsAppModal({
   };
 
   const selectAllVisible = () => {
-    const ids = filteredEligibleCustomers.map((c) => c.id);
+    const ids = visibleEligibleCustomers.map((c) => c.id);
     setSelectedCustomerIds((prev) => Array.from(new Set([...prev, ...ids])));
   };
 
@@ -321,6 +345,7 @@ export function SendCvWhatsAppModal({
   if (!isOpen) return null;
 
   return (
+    <>
     <div
       role="dialog"
       aria-modal="true"
@@ -469,7 +494,7 @@ export function SendCvWhatsAppModal({
                 )}
                 <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-3">
                   <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       value={workerSearch}
@@ -547,78 +572,77 @@ export function SendCvWhatsAppModal({
               </div>
             </div>
 
-            {/* Householder Recipients Selector */}
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-700">
-                  {gatewayConfigured ? 'Verified Householder Recipients' : 'Householder Recipients'}{' '}
-                  ({selectedCustomerIds.length} selected)
+                  {t('Customers')} ({selectedCustomers.length} {t('selected')})
                 </span>
-                {eligibleCustomers.length > 0 && (
-                  <div className="flex items-center gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  {visibleEligibleCustomers.length > 0 && (
                     <button
                       type="button"
                       onClick={selectAllVisible}
                       className="font-medium text-sky-700 hover:underline"
                     >{t("Select visible")}</button>
-                    {selectedCustomerIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={clearSelection}
-                        className="font-medium text-slate-500 hover:text-slate-800"
-                      >{t("Clear")}</button>
-                    )}
-                  </div>
-                )}
+                  )}
+                  {selectedCustomers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearSelection}
+                      className="font-medium text-slate-500 hover:text-slate-800"
+                    >{t("Clear")}</button>
+                  )}
+                  <button type="button" disabled={loadingCustomers || sending} onClick={() => setAddingCustomer(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />{t('Add Customer')}
+                  </button>
+                </div>
               </div>
 
+              {addedCustomer && (
+                <p role="status" className="mt-2 text-xs text-slate-600">
+                  {addedCustomer.fullName} · {canReceiveCv(addedCustomer, gatewayConfigured)
+                    ? t('Saved and selected')
+                    : addedCustomer.whatsappStatus === 'NOT_REGISTERED'
+                      ? t('Saved. This number is not registered on WhatsApp.')
+                      : t('Saved. WhatsApp verification is required before sending.')}
+                </p>
+              )}
               {loadingCustomers ? (
                 <div className="mt-2 rounded-lg border border-slate-200 p-4 text-xs text-slate-500">{t("Loading your householder contacts...")}</div>
-              ) : eligibleCustomers.length === 0 ? (
+              ) : customers.length === 0 ? (
                 <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
-                  <p className="font-semibold text-slate-800">
-                    {gatewayConfigured
-                      ? 'No WhatsApp-verified householders in your directory yet.'
-                      : 'No eligible householders in your directory yet.'}
-                  </p>
-                  <p className="mt-1">
-                    {gatewayConfigured
-                      ? 'Only contacts with status Verified on WhatsApp can receive automated CV dispatches.'
-                      : 'Add a householder contact in My Customers to share candidate CVs via WhatsApp.'}
-                  </p>
-                  <Link
-                    to="/agent/customers"
-                    onClick={onClose}
-                    className="mt-2.5 inline-block rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                  >{t("Manage My Customers")}</Link>
+                  {t('Add a customer to send a CV.')}
                 </div>
               ) : (
                 <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-3">
                   <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       value={customerSearch}
                       onChange={(e) => setCustomerSearch(e.target.value)}
-                      placeholder="Filter householders..."
-                      className="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs"
+                      aria-label={t('Search customers')}
+                      placeholder={t('Search name, phone, notes...')}
+                      className="w-full rounded-lg border border-slate-200 py-1.5 ps-8 pe-3 text-xs"
                     />
                   </div>
                   <div className="max-h-44 divide-y divide-slate-100 overflow-y-auto">
-                    {filteredEligibleCustomers.length === 0 ? (
+                    {filteredCustomers.length === 0 ? (
                       <p className="py-3 text-center text-xs text-slate-500">{t("No matching householders found.")}</p>
                     ) : (
-                      filteredEligibleCustomers.map((c) => {
-                        const checked = selectedCustomerIds.includes(c.id);
+                      filteredCustomers.map((c) => {
+                        const eligible = canReceiveCv(c, gatewayConfigured);
                         return (
                           <label
                             key={c.id}
-                            className="flex cursor-pointer items-center justify-between gap-3 px-1 py-2 hover:bg-slate-50"
+                            className={`flex items-center justify-between gap-3 px-1 py-2 ${eligible ? 'cursor-pointer hover:bg-slate-50' : 'cursor-default'}`}
                           >
                             <span className="flex min-w-0 items-center gap-2.5">
                               <input
                                 type="checkbox"
-                                checked={checked}
+                                checked={eligible && selectedCustomerIds.includes(c.id)}
+                                disabled={!eligible}
                                 onChange={() => toggleCustomer(c.id)}
                                 className="h-4 w-4 rounded border-slate-300 text-slate-900"
                               />
@@ -634,6 +658,9 @@ export function SendCvWhatsAppModal({
                             {c.whatsappStatus === 'VERIFIED' ? (
                               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
                                 <CheckCircle2 className="h-3.5 w-3.5" />{t("Verified")}</span>
+                            ) : c.whatsappStatus === 'NOT_REGISTERED' ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-red-700">
+                                <XCircle className="h-3.5 w-3.5" />{t('Not Registered')}</span>
                             ) : (
                               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-amber-700 whitespace-nowrap">
                                 <AlertCircle className="h-3.5 w-3.5" />{t("Unverified")}</span>
@@ -694,7 +721,7 @@ export function SendCvWhatsAppModal({
                 </div>
               )}
             </div>
-            {activeWorkersList.length > 0 && selectedCustomerIds.length > 0 && (
+            {activeWorkersList.length > 0 && selectedCustomers.length > 0 && (
               <div className="rounded-lg border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950">
                 {gatewayConfigured ? (
                   <p>
@@ -702,12 +729,12 @@ export function SendCvWhatsAppModal({
                     <span className="font-mono-tabular font-semibold">
                       {activeWorkersList.length}{' '}
                       {activeWorkersList.length === 1 ? 'CV' : 'CVs'} ×{' '}
-                      {selectedCustomerIds.length}{' '}
-                      {selectedCustomerIds.length === 1 ? 'recipient' : 'recipients'}
+                      {selectedCustomers.length}{' '}
+                      {selectedCustomers.length === 1 ? 'recipient' : 'recipients'}
                     </span>{' '}
                     ={' '}
                     <span className="font-mono-tabular font-bold">
-                      {activeWorkersList.length * selectedCustomerIds.length}
+                      {activeWorkersList.length * selectedCustomers.length}
                     </span>{' '}
                     total WhatsApp deliveries
                   </p>
@@ -720,8 +747,8 @@ export function SendCvWhatsAppModal({
                     </span>{' '}
                     will be downloaded for{' '}
                     <span className="font-mono-tabular font-semibold">
-                      {selectedCustomerIds.length}{' '}
-                      {selectedCustomerIds.length === 1 ? 'WhatsApp chat' : 'WhatsApp chats'}
+                      {selectedCustomers.length}{' '}
+                      {selectedCustomers.length === 1 ? 'WhatsApp chat' : 'WhatsApp chats'}
                     </span>
                     .
                   </p>
@@ -739,7 +766,7 @@ export function SendCvWhatsAppModal({
             >{t("Close")}</button>
             <button
               type="submit"
-              disabled={sending || activeWorkersList.length === 0 || selectedCustomerIds.length === 0}
+              disabled={sending || activeWorkersList.length === 0 || selectedCustomers.length === 0}
               className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 whitespace-nowrap ${
                 gatewayConfigured
                   ? 'bg-slate-900 hover:bg-slate-800'
@@ -771,7 +798,7 @@ export function SendCvWhatsAppModal({
                       ? 'Send Again'
                       : `Send ${activeWorkersList.length} ${
                           activeWorkersList.length === 1 ? 'CV' : 'CVs'
-                        } (${language}) to ${selectedCustomerIds.length || 0}`}
+                        } (${language}) to ${selectedCustomers.length || 0}`}
                   </span>
                 </>
               ) : (
@@ -780,7 +807,7 @@ export function SendCvWhatsAppModal({
                   <span>
                     Download {activeWorkersList.length}{' '}
                     {activeWorkersList.length === 1 ? 'CV' : 'CVs'} ({format} · {language}) &amp;
-                    Open WhatsApp ({selectedCustomerIds.length || 0})
+                    Open WhatsApp ({selectedCustomers.length || 0})
                   </span>
                 </>
               )}
@@ -806,5 +833,7 @@ export function SendCvWhatsAppModal({
         )}
       </div>
     </div>
+    {addingCustomer && <AddCustomerDialog onClose={() => setAddingCustomer(false)} onSaved={handleCustomerAdded} />}
+    </>
   );
 }

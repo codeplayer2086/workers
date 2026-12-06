@@ -5,38 +5,70 @@ import { useAuth } from '../../context/AuthContext';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { PrivateImage } from '../../components/common/PrivateImage';
 import { WorkerExperienceBadge } from '../../components/common/WorkerExperienceBadge';
-import { ContractCountdown, lifecycleLabels } from '../../components/contracts/ContractLifecyclePanel';
+import { ContractCountdown } from '../../components/contracts/ContractLifecyclePanel';
 import { FollowupSettings } from '../../components/contracts/FollowupSettings';
-import { LIFECYCLE_STATUSES, type LifecycleStatus } from '../../lib/contract-lifecycle';
+import { WORKER_DIRECTORY_TABS, isWorkerDirectoryTab, type WorkerDirectoryCategory, type WorkerDirectoryTab } from '../../lib/worker-directory-lifecycle';
 import { calculateAge, OCCUPATIONS } from '../../lib/cv-dictionary';
 import { getWorkerExperienceYears } from '../../lib/worker-experience';
 import { apiFetch } from '../../lib/api';
 import type { WorkerSummary } from '../../types/portal';
 
-type DirectoryWorker = WorkerSummary & { published: boolean; currentPlacementId: string | null; companyName?: string };
-type DirectoryData = { workers: DirectoryWorker[]; stageCounts: Partial<Record<LifecycleStatus, number>>; stageTotal: number; total: number; pageSize: number };
-const stageStyle: Record<LifecycleStatus, string> = {
-  pending_contact: 'bg-slate-100 text-slate-600', contacted: 'bg-sky-50 text-sky-800', successful_contract: 'bg-emerald-50 text-emerald-800', problematic_contract: 'bg-amber-50 text-amber-900', return: 'bg-rose-50 text-rose-800',
+type DirectoryWorker = WorkerSummary & { directoryCategory: WorkerDirectoryCategory | null; currentPlacementId: string | null; companyName?: string };
+type DirectoryData = { workers: DirectoryWorker[]; tabCounts: Record<WorkerDirectoryTab, number>; total: number; pageSize: number };
+const legacyTabs = new Map<string, WorkerDirectoryTab>([
+  ['contacted', 'contracted'], ['successful_contract', 'successful-contract'],
+  ['problematic_contract', 'problems'], ['return', 'returned'],
+  ['available', 'published'], ['problems', 'problems'], ['returned', 'returned'],
+  ['PUBLISHED', 'published'], ['DRAFT', 'not-published'], ['UNPUBLISHED', 'not-published'],
+]);
+const legacySort = new Map<string, string>([
+  ['deadline', 'countdownDeadline'], ['contact', 'contactedAt'], ['updated', 'updatedAt'],
+]);
+const cardBadges = {
+  contracted: { label: 'Contracted', style: 'bg-sky-50 text-sky-800' },
+  'successful-contract': { label: 'Successful Contract', style: 'bg-emerald-50 text-emerald-800' },
+  problems: { label: 'Problem', style: 'bg-amber-50 text-amber-900' },
+  returned: { label: 'Returned', style: 'bg-rose-50 text-rose-800' },
+  draft: { label: 'Draft', style: 'bg-slate-100 text-slate-700' },
+  'not-published': { label: 'Unpublished', style: 'bg-slate-100 text-slate-700' },
+  published: { label: 'Published', style: 'bg-emerald-50 text-emerald-800' },
 };
 export function WorkersDirectoryPage() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
-  const scope = params.get('scope') === 'mine' || params.get('view') === 'mine' ? 'mine' : 'all';
-  const stage = params.get('lifecycle') || params.get('stage') || '';
+  const savedView = params.get('view') || '';
+  const scope = params.get('scope') === 'mine' || savedView === 'mine' ? 'mine' : 'all';
+  const requestedTab = params.get('tab');
+  const explicitTab = isWorkerDirectoryTab(requestedTab);
+  const stage = explicitTab ? '' : params.get('lifecycle') || params.get('stage') || '';
+  const statusFilter = explicitTab ? '' : params.get('status') || '';
+  const tab = explicitTab ? requestedTab : legacyTabs.get(stage) ?? legacyTabs.get(statusFilter) ?? legacyTabs.get(savedView) ?? 'all';
+  const view = !explicitTab && (savedView === 'due' || savedView === 'incomplete') ? savedView : scope;
   const search = params.get('search') || '';
   const occupation = params.get('occupation') || '';
-  const page = Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1);
+  const page = Math.min(100000, Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1));
+  const requestedSort = params.get('sort') || '';
+  const sort = ['updatedAt', 'createdAt', 'fullNameEn', 'contactedAt', 'countdownDeadline'].includes(requestedSort)
+    ? requestedSort : legacySort.get(requestedSort) || 'updatedAt';
+  const direction = params.get('direction') === 'asc' ? 'asc' : 'desc';
+  const query = new URLSearchParams({ tab, view, scope, page: String(page), sort, direction });
+  if (search) query.set('search', search);
+  if (occupation) query.set('occupation', occupation);
+  if (stage === 'pending_contact') query.set('stage', stage);
+  if (statusFilter) query.set('status', statusFilter);
+  const queryString = query.toString();
   const [searchInput, setSearchInput] = useState(search);
-  const [data, setData] = useState<DirectoryData | null>(null);
+  const [result, setResult] = useState<{ query: string; data: DirectoryData } | null>(null);
+  const data = result?.query === queryString ? result.data : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [settings, setSettings] = useState(false);
-  const view = ['available','due','problems','returned','incomplete'].includes(params.get('view') || '') ? params.get('view')! : scope;
   useEffect(() => { setSearchInput(search); }, [search]);
   function filter(changes: Record<string, string>) {
     setParams(previous => {
-      const next = new URLSearchParams(previous); next.delete('page'); if (next.get('stage') && !next.get('lifecycle')) next.set('lifecycle', next.get('stage')!); next.delete('stage');
+      const next = new URLSearchParams(previous);
+      next.delete('page');
       for (const [key, value] of Object.entries(changes)) { if (value) next.set(key, value); else next.delete(key); }
       return next;
     });
@@ -44,27 +76,29 @@ export function WorkersDirectoryPage() {
   useEffect(() => {
     const controller = new AbortController(); let active = true;
     setLoading(true); setError('');
-    const query = new URLSearchParams({ view, page: String(page), sort: 'updatedAt', direction: 'desc' });
-    if (search) query.set('search', search);
-    if (occupation) query.set('occupation', occupation);
-    if (LIFECYCLE_STATUSES.includes(stage as LifecycleStatus)) query.set('stage', stage);
-    void apiFetch<DirectoryData>(`/api/worker-workspace?${query}`, { cache: 'no-store', signal: controller.signal })
-      .then(result => { if (active) setData(result); })
+    void apiFetch<DirectoryData>(`/api/worker-workspace?${queryString}`, { cache: 'no-store', signal: controller.signal })
+      .then(data => { if (active) setResult({ query: queryString, data }); })
       .catch(reason => { if (active) setError(reason.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [view, search, occupation, stage, page, revision]);
+  }, [queryString, revision]);
   useEffect(() => {
     const timer = setInterval(() => setRevision(value => value + 1), 30000);
     return () => clearInterval(timer);
   }, []);
-  return <DashboardShell title={scope === 'mine' ? 'My Workers' : view === 'available' ? 'Available Workers' : view === 'incomplete' ? 'Workers needing details' : 'Workers'} breadcrumb="Workers" primaryAction={<div className="flex flex-wrap gap-2">
+  return <DashboardShell title={scope === 'mine' ? 'My Workers' : !explicitTab && savedView === 'available' ? 'Available Workers' : view === 'incomplete' ? 'Workers needing details' : 'Workers'} breadcrumb="Workers" primaryAction={<div className="flex flex-wrap gap-2">
     {user?.role === 'ADMIN' && <button type="button" onClick={() => setSettings(true)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600">Countdown settings</button>}
     <Link to="/employee/workers/new" className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white"><UserPlus className="h-4 w-4" />Register Worker</Link>
   </div>}>
     <div className="space-y-5">
-      <nav aria-label="Contract stages" className="flex flex-wrap gap-2">
-        {[{ value: '', label: 'All workers', count: data?.stageTotal }, ...LIFECYCLE_STATUSES.map(value => ({ value, label: lifecycleLabels[value], count: data?.stageCounts[value] || 0 }))].map(item => <button key={item.value} type="button" aria-pressed={stage === item.value} onClick={() => filter({ lifecycle: item.value, view: scope === 'mine' ? 'mine' : '' })} className={`rounded-lg border px-3.5 py-2 text-sm font-medium ${stage === item.value ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>{item.label} <span className="ml-1 opacity-70">{item.count ?? '…'}</span></button>)}
+      <nav aria-label="Worker status filters" className="flex flex-wrap gap-2">
+        {WORKER_DIRECTORY_TABS.map(item => (
+          <button key={item.value} type="button" aria-pressed={tab === item.value}
+            onClick={() => filter({ tab: item.value, scope: scope === 'mine' ? 'mine' : '', lifecycle: '', stage: '', status: '', view: '' })}
+            className={`rounded-lg border px-3.5 py-2 text-sm font-medium ${tab === item.value ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
+            {item.label} <span className="ml-1 opacity-70">{data?.tabCounts[item.value] ?? '…'}</span>
+          </button>
+        ))}
       </nav>
       <div className="flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-3">
         <form className="relative min-w-0 flex-1 basis-full sm:basis-auto" onSubmit={event => { event.preventDefault(); filter({ search: searchInput.trim() }); }}>
@@ -73,26 +107,75 @@ export function WorkersDirectoryPage() {
           <button className="absolute right-2 top-2 rounded px-2 py-1 text-xs font-semibold text-sky-700">Search</button>
         </form>
         <select aria-label="Profession" value={occupation} onChange={event => filter({ occupation: event.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 sm:w-auto"><option value="">All professions</option>{Object.entries(OCCUPATIONS).map(([code, labels]) => <option key={code} value={code}>{labels.en}</option>)}</select>
-        {(search || occupation || stage || view !== scope) && <button type="button" className="px-2 text-sm text-slate-500 underline" onClick={() => setParams(scope === 'mine' ? { scope: 'mine' } : {})}>Clear filters</button>}
+        {(search || occupation || tab !== 'all' || stage || statusFilter || view !== scope) && <button type="button" className="px-2 text-sm text-slate-500 underline" onClick={() => setParams(scope === 'mine' ? { scope: 'mine' } : {})}>Clear filters</button>}
       </div>
       {error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error} <button onClick={() => setRevision(value => value + 1)} className="font-semibold underline">Retry</button></p>}
-      {loading && !data ? <p role="status" className="p-8 text-center text-sm text-slate-500">Loading workers…</p> : <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+      {!data && !error ? <p role="status" className="p-8 text-center text-sm text-slate-500">Loading workers…</p> : <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
         {data?.workers.map(worker => {
           const status = worker.lifecycle?.status || 'pending_contact';
           const years = getWorkerExperienceYears(worker);
           const age = calculateAge(worker.dateOfBirth);
-          return <article key={worker.id} className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="flex-1 p-4">
-              <div className="flex gap-3.5">
-                <div className="h-28 w-22 shrink-0 overflow-hidden rounded-lg border border-slate-100 bg-slate-50">{worker.facePhotoPath ? <PrivateImage src={worker.facePhotoPath} alt={worker.fullNameEn} loading="lazy" className="h-full w-full object-cover object-top" /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">No photo</div>}</div>
-                <div className="min-w-0 flex-1"><p className="text-xs font-medium text-slate-400">{worker.workerCode}</p><h2 className="mt-1 break-words text-base font-bold leading-snug text-slate-900">{worker.fullNameEn}</h2><p className="mt-1 text-sm text-slate-500">{OCCUPATIONS[worker.occupationCode]?.en || worker.occupationCode || 'Profession not set'}</p><div className="mt-2 flex flex-wrap items-center gap-2"><WorkerExperienceBadge years={years} /><span className="text-xs text-slate-500">{years} {years === 1 ? 'year' : 'years'} experience</span></div></div>
+          const category = worker.directoryCategory;
+          const badge = category === 'not-published' && worker.status === 'DRAFT' ? 'draft' : category;
+          const badgeKeys: (keyof typeof cardBadges)[] = badge === 'problems' ? ['contracted', 'problems'] : badge ? [badge] : [];
+          const stripLeft = worker.currentPlacementId
+            ? worker.companyName || 'Assigned company'
+            : badge && cardBadges[badge].label;
+          return <article key={worker.id} className="portal-panel flex flex-col justify-between overflow-hidden">
+            <div className="flex flex-1 flex-col justify-between p-3">
+              <div className="flex items-start gap-3">
+                <div className="h-24 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                  {worker.facePhotoPath ? (
+                    <PrivateImage src={worker.facePhotoPath} alt={worker.fullNameEn} loading="lazy" className="h-full w-full object-cover object-top" />
+                  ) : (
+                    <div className="flex h-full items-center justify-center px-1 text-center text-[11px] text-slate-400">No photo</div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                    <p className="font-mono-tabular text-xs font-semibold leading-tight text-sky-700">{worker.workerCode}</p>
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      <WorkerExperienceBadge years={years} />
+                      {badgeKeys.map(key => (
+                        <span key={key} className={`inline-flex shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold leading-tight ${cardBadges[key].style}`}>{cardBadges[key].label}</span>
+                      ))}
+                    </div>
+                  </div>
+                  <h2 className="mt-0.5 break-words font-display text-base font-bold leading-tight text-slate-900">{worker.fullNameEn}</h2>
+                  <p className="mt-0.5 text-xs font-medium leading-snug text-slate-600">{OCCUPATIONS[worker.occupationCode]?.en || worker.occupationCode || 'Profession not set'}</p>
+                  {age != null && <p className="mt-1.5 font-mono-tabular text-xs leading-snug text-slate-600">{age} years</p>}
+                  <div className="mt-1.5">
+                    <p className="text-[11px] font-medium leading-none text-slate-400">Salary</p>
+                    <p className="mt-0.5 font-mono-tabular text-xs font-semibold text-slate-900">
+                      {worker.expectedSalarySar != null ? `SAR ${Number(worker.expectedSalarySar).toLocaleString()} / month` : 'Not set'}
+                    </p>
+                  </div>
+                </div>
               </div>
-              <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3"><div><dt className="text-xs text-slate-400">Age</dt><dd className="mt-1 text-sm font-semibold text-slate-800">{age ? `${age} years` : '—'}</dd></div><div><dt className="text-xs text-slate-400">Salary</dt><dd className="mt-1 text-sm font-semibold text-slate-800">{worker.expectedSalarySar != null ? `SAR ${Number(worker.expectedSalarySar).toLocaleString()}` : 'Not set'}</dd></div></dl>
-              <div className="mt-4 flex flex-wrap items-center gap-2"><span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${stageStyle[status]}`}>{lifecycleLabels[status]}</span>{!worker.currentPlacementId && <span className={`text-xs ${worker.published ? 'text-emerald-700' : 'text-slate-400'}`}>{worker.published ? 'Published' : 'Unpublished'}</span>}</div>
-              {['contacted','problematic_contract'].includes(status) && worker.lifecycle && <p className="mt-2 text-xs"><ContractCountdown state={worker.lifecycle} /></p>}
-              {worker.currentPlacementId && worker.companyName && <div className="mt-4 rounded-lg border border-sky-100 bg-sky-50 p-3"><p className="text-xs font-medium text-sky-600">Hired by</p><p className="mt-1 break-words text-lg font-bold leading-snug text-sky-950">{worker.companyName}</p></div>}
+              {worker.currentPlacementId ? (
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-sky-100 bg-sky-50/70 px-2.5 py-1.5 text-xs">
+                  <span title={stripLeft || undefined} className="min-w-0 truncate font-semibold text-sky-950">
+                    {stripLeft}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap">
+                    {status === 'successful_contract' ? (
+                      <span className="font-medium text-emerald-700">Completed</span>
+                    ) : worker.lifecycle ? (
+                      <ContractCountdown state={worker.lifecycle} />
+                    ) : null}
+                  </span>
+                </div>
+              ) : stripLeft ? (
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                  <span className="min-w-0 truncate font-semibold text-slate-700">{stripLeft}</span>
+                  <span className="shrink-0 whitespace-nowrap font-medium text-slate-500">Not Contracted</span>
+                </div>
+              ) : null}
             </div>
-            <div className="grid grid-cols-2 gap-2 border-t border-slate-100 bg-slate-50/50 p-3"><Link to={`/agent/candidates/${worker.id}`} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-center text-sm font-semibold text-slate-600">View Profile</Link><Link to={`/employee/workers/${worker.id}?tab=profile`} className="rounded-lg bg-slate-900 px-3 py-2 text-center text-sm font-semibold text-white">Edit</Link></div>
+            <div className="grid grid-cols-2 gap-2 border-t border-slate-100 bg-slate-50/50 px-3 py-2">
+              <Link to={`/agent/candidates/${worker.id}`} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:text-sm">View Profile</Link>
+              <Link to={`/employee/workers/${worker.id}?tab=profile`} className="rounded-lg bg-slate-900 px-3 py-1.5 text-center text-xs font-semibold text-white hover:bg-slate-800 sm:text-sm">Edit</Link>
+            </div>
           </article>;
         })}
       </div>}

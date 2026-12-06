@@ -6,7 +6,7 @@ import { resolveUploadRoot } from './runtime-config.ts';
 
 const PRIVATE_ROOT = resolveUploadRoot(process.env);
 
-export type PrivateFileBucket = 'face' | 'full' | 'docs' | 'logos' | 'headers';
+export type PrivateFileBucket = 'face' | 'full' | 'docs' | 'logos' | 'headers' | 'local-agent-portraits';
 
 const BUCKET_DIRS: Record<PrivateFileBucket, string> = {
   face: path.join(PRIVATE_ROOT, 'photos', 'face'),
@@ -14,6 +14,7 @@ const BUCKET_DIRS: Record<PrivateFileBucket, string> = {
   docs: path.join(PRIVATE_ROOT, 'docs'),
   logos: path.join(PRIVATE_ROOT, 'logos'),
   headers: path.join(PRIVATE_ROOT, 'headers'),
+  'local-agent-portraits': path.join(PRIVATE_ROOT, 'local-agent-portraits'),
 };
 
 export function ensurePrivateStorageDirs(): void {
@@ -35,28 +36,33 @@ export function resolvePrivateFilePath(bucket: PrivateFileBucket, filename: stri
 
 export async function saveOptimizedPhoto(
   buffer: Buffer,
-  bucket: 'face' | 'full' | 'logos',
+  bucket: 'face' | 'full' | 'logos' | 'local-agent-portraits',
   prefix: string
 ): Promise<string> {
   ensurePrivateStorageDirs();
   const dimensions =
     bucket === 'logos'
       ? { width: 420, height: 420 }
-      : bucket === 'face'
+      : bucket === 'face' || bucket === 'local-agent-portraits'
         ? { width: 600, height: 800 }
         : { width: 800, height: 1200 };
 
   const filename = `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.webp`;
   const destPath = path.join(BUCKET_DIRS[bucket], filename);
 
-  await sharp(buffer)
-    .rotate()
-    .resize(dimensions.width, dimensions.height, {
-      fit: 'inside',
-      withoutEnlargement: true,
-    })
-    .webp({ quality: 82 })
-    .toFile(destPath);
+  try {
+    await sharp(buffer)
+      .rotate()
+      .resize(dimensions.width, dimensions.height, {
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .webp({ quality: 82 })
+      .toFile(destPath);
+  } catch (error) {
+    if (bucket === 'local-agent-portraits') await fs.promises.unlink(destPath).catch(() => {});
+    throw error;
+  }
 
   return `/api/files/${bucket}/${filename}`;
 }

@@ -2,6 +2,17 @@
 -- You can import this via phpMyAdmin OR run `npm run db:push` OR let the server auto-create tables on first API call.
 -- In TiDB Cloud SQL Editor: select a database (e.g. `test`, NOT `sys`) in the top-right dropdown or run `USE test;` first.
 
+CREATE TABLE IF NOT EXISTS local_agents (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  full_name VARCHAR(255) NOT NULL,
+  phone_number VARCHAR(64) NOT NULL,
+  address TEXT NULL,
+  nid_number VARCHAR(64) NULL,
+  portrait_path VARCHAR(255) NULL,
+  INDEX local_agents_name_idx (full_name, id),
+  UNIQUE INDEX local_agents_portrait_idx (portrait_path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS companies (
   id VARCHAR(64) NOT NULL PRIMARY KEY,
   name_en VARCHAR(255) NOT NULL,
@@ -209,10 +220,13 @@ CREATE TABLE IF NOT EXISTS cash_flow_entries (
   id VARCHAR(64) NOT NULL PRIMARY KEY,
   placement_id VARCHAR(64) NULL,
   type ENUM('PAYMENT', 'DEPOSIT') NOT NULL,
-  worker_id VARCHAR(64) NOT NULL,
+  worker_id VARCHAR(64) NULL,
   company_id VARCHAR(64) NULL,
   amount DECIMAL(14,2) NOT NULL,
   currency VARCHAR(3) NOT NULL,
+  transaction_date DATE NULL,
+  transaction_reference VARCHAR(120) NULL,
+  payment_method ENUM('CASH', 'BANK', 'OTHER') NULL,
   comment TEXT NULL,
   created_by_id VARCHAR(64) NOT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

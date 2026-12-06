@@ -1,3 +1,4 @@
+import { formatDate } from './date-format';
 import { workerCoreMissing } from './worker-operations-policy';
 export interface WorkerCompletionInput {
   id: string;
@@ -352,7 +353,7 @@ export function formatRelativeTime(
     if (hours < 24) return hours === 1 ? 'منذ ساعة' : `منذ ${hours} ساعات`;
     if (days === 1) return 'منذ يوم';
     if (days < 30) return `منذ ${days} أيام`;
-    return target.toLocaleDateString('ar-SA', { month: 'short', day: 'numeric' });
+    return formatDate(target);
   }
 
   if (mins < 2) return 'Just now';
@@ -360,5 +361,5 @@ export function formatRelativeTime(
   if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
   if (days === 1) return '1 day ago';
   if (days < 30) return `${days} days ago`;
-  return target.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return formatDate(target);
 }

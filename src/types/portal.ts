@@ -108,6 +108,7 @@ export interface WorkerSummary {
 
 export interface WorkerDetail {
   placementId?: string;
+  passportCopyPath?: string | null;
   id: string;
   workerCode: string;
   status: WorkerStatus;

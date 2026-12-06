@@ -1,3 +1,5 @@
+import { formatDate } from '../../lib/date-format';
+import { AdminCashFlowMetrics } from '../../components/cash-flow/CashFlowReports';
 import { WorkerOperationsSummary } from '../../components/contracts/WorkerOperationsSummary';
 import { ContractLifecycleSummary } from '../../components/contracts/ContractLifecycleSummary';
 import React, { useEffect, useState } from 'react';
@@ -7,7 +9,6 @@ import {
   Building2,
   ClipboardCheck,
   CircleCheck,
-  Clock,
   UserCheck,
   UserPlus,
   Users,
@@ -99,10 +100,8 @@ export function AdminOverviewPage() {
           <section aria-label="Recruitment summary" className="portal-metrics portal-metrics-six">
             <DashboardMetric label="Total Workers" value={totalWorkers} icon={Users} tone="blue" to="/employee/workers" />
             <DashboardMetric label="Published" value={data.statusCounts.PUBLISHED} icon={CircleCheck} tone="green" to="/employee/workers?status=PUBLISHED" />
-            <DashboardMetric label="Unpublished" value={data.statusCounts.UNPUBLISHED} icon={Clock} tone="amber" to="/employee/workers?status=UNPUBLISHED" />
-            <DashboardMetric label="Employees" value={data.employeeCount} icon={UserCheck} tone="violet" to="/admin/employees" />
             <DashboardMetric label="Companies" value={data.companyCount} icon={Building2} tone="cyan" to="/admin/companies" />
-            <DashboardMetric label="Company Logins" value={data.agentCount} icon={Users} tone="indigo" to="/admin/companies" />
+            <AdminCashFlowMetrics />
           </section>
 
           <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,.72fr)]">
@@ -215,7 +214,7 @@ export function AdminOverviewPage() {
                             {row.language} / {row.format}
                           </td>
                           <td className="px-5 py-3 text-right font-mono-tabular text-slate-500">
-                            {new Date(row.downloadedAt).toLocaleDateString()}
+                            {formatDate(row.downloadedAt)}
                           </td>
                         </tr>
                       ))}
@@ -249,7 +248,7 @@ export function AdminOverviewPage() {
                           {log.action.replaceAll('_', ' ')}
                         </span>
                         <span className="font-mono-tabular text-[11px] text-slate-400">
-                          {new Date(log.createdAt).toLocaleDateString()}
+                          {formatDate(log.createdAt)}
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-slate-500">

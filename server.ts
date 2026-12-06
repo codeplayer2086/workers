@@ -5,6 +5,7 @@ import { directoryLifecycleResults, emptyLifecycle } from './src/lib/worker-dire
 import { LIFECYCLE_STATUSES } from './src/lib/contract-lifecycle.ts';
 import { installLifecycleRoutes } from './src/lib/lifecycle-routes.ts';
 import { installCashFlowRoutes } from './src/lib/cash-flow-routes.ts';
+import { installLocalAgentRoutes } from './src/lib/local-agent-routes.ts';
 import { installCompanyHeader } from './src/lib/company-header.ts';
 import { installWorkerVideo } from './src/lib/worker-video.ts';
 import fs from 'node:fs';
@@ -16,6 +17,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import multer from 'multer';
+import sharp from 'sharp';
 import { and, count, desc, eq, gte, inArray, like, lte, ne, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import {
@@ -107,6 +109,11 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 12 * 1024 * 1024 },
 });
+const workerRegistrationUpload = upload.fields([
+  { name: 'passportImage', maxCount: 1 },
+  { name: 'facePhoto', maxCount: 1 },
+  { name: 'fullBodyPhoto', maxCount: 1 },
+]);
 
 async function writeAudit(
   actorId: string | null,
@@ -502,6 +509,7 @@ function createApp() {
     }
   });
 
+  installLocalAgentRoutes(app);
   installWorkerOperations(app);
   installWorkerVideo(app);
   installCompanyHeader(app);
@@ -660,7 +668,7 @@ function createApp() {
         return;
       }
 
-      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('Cache-Control', bucket === 'docs' ? 'private, no-store' : 'private, max-age=3600');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.sendFile(fullPath);
     } catch (err) {
@@ -2335,15 +2343,74 @@ function createApp() {
     }
   });
 
-  app.post('/api/workers', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), async (req: AuthRequest, res) => {
+  app.post('/api/workers', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), (req, res, next) => {
+    workerRegistrationUpload(req, res, error => {
+      if (!error) {
+        next();
+        return;
+      }
+      const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+      res.status(tooLarge ? 413 : 400).json({
+        error: tooLarge ? 'Each image must be 12 MB or smaller.' : 'Could not read the worker registration uploads.',
+      });
+    });
+  }, async (req: AuthRequest, res) => {
+    const files = req.files as Record<string, Express.Multer.File[]> | undefined;
+    const passportImage = files?.passportImage?.[0];
+    if (!passportImage) {
+      res.status(400).json({ error: 'Upload an image of the passport information page.' });
+      return;
+    }
+
+    const registrationId = req.body?.registrationId;
+    if (registrationId !== undefined && (typeof registrationId !== 'string' ||
+        !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(registrationId))) {
+      res.status(400).json({ error: 'Invalid worker registration identifier.' });
+      return;
+    }
+    const id = `wkr_${registrationId ?? crypto.randomUUID().slice(0, 10)}`;
+    const actorId = req.currentUser!.id;
+    const savedFiles: { bucket: PrivateFileBucket; filePath: string }[] = [];
+    const findOwnRegistration = async () => {
+      const [worker] = await db.select().from(workers)
+        .where(and(eq(workers.id, id), eq(workers.registeredById, actorId))).limit(1);
+      return worker;
+    };
+
     try {
-      const parsed = workerInputSchema.safeParse(req.body);
+      let profile: unknown;
+      try {
+        profile = JSON.parse(req.body.profile);
+      } catch {
+        res.status(400).json({ error: 'Invalid worker registration details.' });
+        return;
+      }
+      const parsed = workerInputSchema.safeParse({ ...(profile as object), status: 'DRAFT' });
       if (!parsed.success) {
         res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid worker payload' });
         return;
       }
 
       const data = parsed.data;
+      if (registrationId) {
+        const existing = await findOwnRegistration();
+        if (existing) {
+          res.json(existing);
+          return;
+        }
+      }
+
+      const passport = sharp(passportImage.buffer, { limitInputPixels: 25_000_000 });
+      const passportBuffer = await (async () => {
+        const metadata = await passport.metadata();
+        if (!metadata.format || !['jpeg', 'png', 'webp'].includes(metadata.format) || (metadata.pages ?? 1) > 1) return null;
+        return passport.rotate().webp({ quality: 92 }).toBuffer();
+      })().catch(() => null);
+      if (!passportBuffer) {
+        res.status(400).json({ error: 'Choose a valid JPG, PNG, or WebP image of the passport information page.' });
+        return;
+      }
+
       const passportNorm = data.passportNumber?.toUpperCase() || null;
       const existingPassport = await db
         .select({ id: workers.id })
@@ -2375,9 +2442,19 @@ function createApp() {
         generateNextWorkerCode(),
       ]);
 
-      const id = `wkr_${crypto.randomUUID().slice(0, 10)}`;
+      const passportName = path.parse(passportImage.originalname).name.slice(0, 240) || 'passport';
+      const savedPassport = savePrivateDocumentFile(passportBuffer, passportName + '.webp');
+      savedFiles.push({ bucket: 'docs', filePath: savedPassport.filePath });
+      const savePhoto = async (file: Express.Multer.File | undefined, bucket: 'face' | 'full') => {
+        if (!file) return null;
+        const filePath = await saveOptimizedPhoto(file.buffer, bucket, id);
+        savedFiles.push({ bucket, filePath });
+        return filePath;
+      };
+      const facePhotoPath = await savePhoto(files?.facePhoto?.[0], 'face');
+      const fullBodyPhotoPath = await savePhoto(files?.fullBodyPhoto?.[0], 'full');
 
-      await db.insert(workers).values({
+      const worker: typeof workers.$inferInsert = {
         id,
         workerCode,
         status: data.status,
@@ -2411,19 +2488,46 @@ function createApp() {
         skillsMatrix: data.skillsMatrix,
         notesEn: data.notesEn || null,
         notesAr: data.notesAr?.trim() || autoAr.notesAr || null,
-        registeredById: req.currentUser!.id,
-        updatedById: req.currentUser!.id,
+        facePhotoPath,
+        fullBodyPhotoPath,
+        registeredById: actorId,
+        updatedById: actorId,
+      };
+
+      const created = await db.transaction(async tx => {
+        await tx.insert(workers).values(worker);
+        await tx.insert(workerDocuments).values({
+          id: `doc_${crypto.randomUUID().slice(0, 10)}`,
+          workerId: id,
+          docType: 'PASSPORT_SCAN',
+          fileName: savedPassport.safeOriginalName,
+          filePath: savedPassport.filePath,
+          expiryDate: worker.passportExpiryDate,
+          uploadedById: actorId,
+        });
+        const [record] = await tx.select().from(workers).where(eq(workers.id, id)).limit(1);
+        return record;
       });
+      savedFiles.length = 0;
 
-      const [created] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
-
-      queueAudit(req.currentUser!.id, 'WORKER_CREATED', 'Worker', id, {
+      queueAudit(actorId, 'WORKER_CREATED', 'Worker', id, {
         workerCode,
         status: created.status,
       });
 
       res.status(201).json(created);
     } catch (err) {
+      await Promise.all(savedFiles.map(async ({ bucket, filePath }) => {
+        const storedPath = resolvePrivateFilePath(bucket, path.basename(filePath));
+        if (storedPath) await fs.promises.unlink(storedPath).catch(() => {});
+      }));
+      if (registrationId) {
+        const existing = await findOwnRegistration().catch(() => undefined);
+        if (existing) {
+          res.json(existing);
+          return;
+        }
+      }
       console.error('Create worker error:', err);
       res.status(500).json({ error: 'Failed to register worker' });
     }
@@ -2971,7 +3075,8 @@ function createApp() {
         const knownCompanyId =
           req.currentUser!.role === 'COMPANY' ? req.currentUser!.companyId : requestedComp;
 
-        const [workerRows, companyBundle] = await Promise.all([
+        const staffView = req.currentUser!.role !== 'COMPANY';
+        const [workerRows, companyBundle, passportCopies] = await Promise.all([
           db.select().from(workers).where(eq(workers.id, id)).limit(1),
           knownCompanyId
             ? getCompanyWithTemplate(knownCompanyId)
@@ -2987,6 +3092,11 @@ function createApp() {
                   company: rows[0]?.company ?? null,
                   template: rows[0]?.template ?? null,
                 })),
+          staffView
+            ? db.select({ path: workerDocuments.filePath }).from(workerDocuments)
+                .where(and(eq(workerDocuments.workerId, id), eq(workerDocuments.docType, 'PASSPORT_SCAN')))
+                .orderBy(desc(workerDocuments.createdAt), desc(workerDocuments.id))
+            : Promise.resolve([]),
         ]);
 
         const worker = workerRows[0];
@@ -3039,8 +3149,12 @@ function createApp() {
           notesAr: worker.notesAr,
           facePhotoPath: worker.facePhotoPath,
           fullBodyPhotoPath: worker.fullBodyPhotoPath,
+          ...(staffView && {
+            passportCopyPath: passportCopies.find(copy => /\.(?:jpe?g|png|webp)$/i.test(copy.path))?.path ?? null,
+          }),
         };
 
+        if (staffView) res.setHeader('Cache-Control', 'private, no-store');
         res.json({ candidate: safeWorker, company, template });
       } catch (err) {
         console.error('Candidate detail error:', err);

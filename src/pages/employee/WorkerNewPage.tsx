@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import {
@@ -11,39 +11,35 @@ export function WorkerNewPage() {
   const navigate = useNavigate();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const registrationId = useRef<string | null>(null);
 
   const handleSubmit = async (
     payload: WorkerFormPayload,
-    photos: { faceFile: File | null; fullBodyFile: File | null }
+    photos: { faceFile: File | null; fullBodyFile: File | null; passportImage?: File | null }
   ) => {
+    if (submitting || !photos.passportImage) return;
     setSubmitting(true);
     setError(null);
     try {
-      // Save initial record as DRAFT first if photos need to be uploaded before publishing
-      const initialStatus = 'DRAFT';
+      registrationId.current ??= crypto.randomUUID();
+      const body = new FormData();
+      body.set('registrationId', registrationId.current);
+      body.set('profile', JSON.stringify({
+        ...payload,
+        heightCm: payload.heightCm ? Number(payload.heightCm) : null,
+        weightKg: payload.weightKg ? Number(payload.weightKg) : null,
+        expectedSalarySar: payload.expectedSalarySar ? Number(payload.expectedSalarySar) : null,
+      }));
+      body.set('passportImage', photos.passportImage);
+      if (photos.faceFile) body.set('facePhoto', photos.faceFile);
+      if (photos.fullBodyFile) body.set('fullBodyPhoto', photos.fullBodyFile);
 
       const created = await apiFetch<{ id: string }>('/api/workers', {
         method: 'POST',
-        body: JSON.stringify({
-          ...payload,
-          status: initialStatus,
-          heightCm: payload.heightCm ? Number(payload.heightCm) : null,
-          weightKg: payload.weightKg ? Number(payload.weightKg) : null,
-          expectedSalarySar: payload.expectedSalarySar ? Number(payload.expectedSalarySar) : null,
-        }),
+        body,
       });
 
-      if (photos.faceFile || photos.fullBodyFile) {
-        const fd = new FormData();
-        if (photos.faceFile) fd.append('facePhoto', photos.faceFile);
-        if (photos.fullBodyFile) fd.append('fullBodyPhoto', photos.fullBodyFile);
-        await apiFetch(`/api/workers/${created.id}/photos`, {
-          method: 'POST',
-          body: fd,
-        });
-      }
-
-      navigate(`/employee/workers/${created.id}?tab=status`);
+      navigate(`/employee/workers/${created.id}?tab=profile`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create worker');
     } finally {
@@ -54,11 +50,11 @@ export function WorkerNewPage() {
   return (
     <DashboardShell title="Register New Worker" breadcrumb="Staff / Worker Directory / New">
       {error && (
-        <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+        <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
         </div>
       )}
-      <WorkerMultiStepForm saveOnly saveLabel="Register worker" submitting={submitting} onSubmit={handleSubmit} />
+      <WorkerMultiStepForm saveOnly requirePassportImage saveLabel="Register worker" submitting={submitting} onSubmit={handleSubmit} />
     </DashboardShell>
   );
 }

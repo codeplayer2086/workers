@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../lib/date-format';
 import React, { useEffect, useState } from 'react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { apiFetch } from '../../lib/api';
@@ -71,7 +72,7 @@ export function AdminLogsPage() {
                         {d.language} · {d.format}
                       </td>
                       <td className="px-6 py-3 text-right font-mono-tabular text-xs text-slate-500">
-                        {new Date(d.downloadedAt).toLocaleString()}
+                        {formatDateTime(d.downloadedAt)}
                       </td>
                     </tr>
                   ))}
@@ -106,7 +107,7 @@ export function AdminLogsPage() {
                         {a.metadata ? JSON.stringify(a.metadata) : '—'}
                       </td>
                       <td className="px-6 py-3 text-right font-mono-tabular text-xs text-slate-500">
-                        {new Date(a.createdAt).toLocaleString()}
+                        {formatDateTime(a.createdAt)}
                       </td>
                     </tr>
                   ))}

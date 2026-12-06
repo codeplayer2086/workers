@@ -1,3 +1,4 @@
+import { formatCalendarDate } from '../../lib/date-format';
 import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import { CompanyWorkerProfile } from '../../components/common/CompanyWorkerProfile';
 import { CvFormatSelector, useCvLayout } from '../../components/cv/CvFormatSelector';
@@ -40,17 +41,6 @@ import { triggerBlobDownload } from '../../lib/private-file';
 import { getWorkerExperienceYears } from '../../lib/worker-experience';
 import type { Company, CompanyCvTemplate, WorkerDetail } from '../../types/portal';
 
-function formatDisplayDate(val: string | null | undefined, lang: CvLang): string {
-  if (!val) return PROFILE_LABELS[lang].notSpecified;
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return PROFILE_LABELS[lang].notSpecified;
-  return d.toLocaleDateString(lang === 'AR' ? 'ar-SA-u-nu-latn' : 'en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
 export function AgentCandidateDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
@@ -87,7 +77,7 @@ export function AgentCandidateDetailPage() {
         candidate: WorkerDetail;
         company: Company | null;
         template: CompanyCvTemplate | null;
-      }>(`/api/candidates/${id}${qs}`);
+      }>(`/api/candidates/${id}${qs}`, { cache: companyView ? 'default' : 'no-store' });
       setCandidate(res.candidate);
       setCompany(res.company);
       setTemplate(res.template);
@@ -544,7 +534,7 @@ export function AgentCandidateDetailPage() {
                     <div>
                       <dt className="text-xs text-slate-500">{cvl.dateOfBirth}</dt>
                       <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                        {formatDisplayDate(candidate.dateOfBirth, language)}
+                        {formatCalendarDate(candidate.dateOfBirth, pl.notSpecified)}
                       </dd>
                     </div>
                     {visible.placeOfBirth && (
@@ -574,13 +564,13 @@ export function AgentCandidateDetailPage() {
                       <div>
                         <dt className="text-xs text-slate-500">{cvl.passportExpiryDate}</dt>
                         <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                          {formatDisplayDate(candidate.passportExpiryDate, language)}
+                          {formatCalendarDate(candidate.passportExpiryDate, pl.notSpecified)}
                         </dd>
                       </div>
                       <div>
                         <dt className="text-xs text-slate-500">{cvl.passportIssueDate}</dt>
                         <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                          {formatDisplayDate(candidate.passportIssueDate, language)}
+                          {formatCalendarDate(candidate.passportIssueDate, pl.notSpecified)}
                         </dd>
                       </div>
                       {template?.showBorderAndIqama !== false && (

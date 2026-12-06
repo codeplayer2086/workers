@@ -58,6 +58,9 @@ const ProfilePage = lazy(() =>
 const CashFlowPage = lazy(() =>
   import('./pages/employee/CashFlowPage').then((m) => ({ default: m.CashFlowPage }))
 );
+const AgentListPage = lazy(() =>
+  import('./pages/employee/AgentListPage').then((m) => ({ default: m.AgentListPage }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -213,6 +216,7 @@ export default function App() {
           <Route path="/employee/workers/:id" element={<RequireRole roles={['ADMIN','EMPLOYEE']}><WorkerWorkspacePage /></RequireRole>} />
           <Route path="/employee/contracts" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><ContractLifecyclePage /></RequireRole>} />
           <Route path="/cash-flow" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><CashFlowPage /></RequireRole>} />
+          <Route path="/agent-list/*" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><AgentListPage /></RequireRole>} />
 
           <Route path="/agent/placements" element={<RequireRole roles={['COMPANY']}><CompanyPlacementsPage /></RequireRole>} />
           {/* Agent Candidate Portal & CV Engine Routes */}

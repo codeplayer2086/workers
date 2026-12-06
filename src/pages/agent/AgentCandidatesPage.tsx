@@ -34,7 +34,10 @@ type Candidate = WorkerSummary & {
 export function AgentCandidateCatalog() {
   const { t, isAr } = useCompanyLocale();
   const [searchParams, setSearchParams] = useSearchParams();
-  const appliedFilters = searchParams.toString();
+  const filters = new URLSearchParams(searchParams);
+  const maritalStatus = filters.get('maritalStatus');
+  if (maritalStatus !== 'SINGLE' && maritalStatus !== 'MARRIED') filters.delete('maritalStatus');
+  const appliedFilters = filters.toString();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -94,7 +97,7 @@ export function AgentCandidateCatalog() {
     return () => { active = false; };
   }, [appliedFilters]);
 
-  const initial = (key: FilterKey) => searchParams.get(key) ?? '';
+  const initial = (key: FilterKey) => filters.get(key) ?? '';
 
   return (
     <>
@@ -114,7 +117,7 @@ export function AgentCandidateCatalog() {
           }}
           className="portal-panel space-y-3 p-3"
         >
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-6">
             <div className="relative col-span-2">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
@@ -129,14 +132,14 @@ export function AgentCandidateCatalog() {
             <input name="nationality" defaultValue={initial('nationality')} aria-label={t("Nationality filter")}
               placeholder={t("Any Nationality")} className="min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-xs" />
             <select name="education" defaultValue={initial('education')} aria-label={t("Education filter")}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+              className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
               <option value="">{t("Any Education")}</option>
               {Object.entries(EDUCATION_LEVELS).map(([code, labels]) => <option key={code} value={code}>{isAr ? labels.ar : labels.en}</option>)}
             </select>
             <select
               aria-label={t("Gender filter")}
               name="gender" defaultValue={initial('gender')}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
             >
               <option value="">{t("Any Gender")}</option>
               <option value="FEMALE">{t("Female")}</option>
@@ -145,7 +148,7 @@ export function AgentCandidateCatalog() {
             <select
               aria-label={t("Arabic proficiency filter")}
               name="arabicLevel" defaultValue={initial('arabicLevel')}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
             >
               <option value="">{t("Any Arabic Level")}</option>
               <option value="FLUENT">{t("Fluent Arabic")}</option>
@@ -155,87 +158,81 @@ export function AgentCandidateCatalog() {
             <select
               aria-label={t("Experience years filter")}
               name="minExp" defaultValue={initial('minExp')}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
             >
               <option value="">{t("Any Experience")}</option>
               <option value="1">{t("1+ Years Abroad")}</option>
               <option value="2">{t("2+ Years Abroad")}</option>
               <option value="4">{t("4+ Years Abroad")}</option>
             </select>
-            <button type="submit" className="portal-action portal-action-primary">
-              <Search size={15} aria-hidden="true" />{t("Search")}</button>
+            <select
+              aria-label={t("Occupation filter")}
+              name="occupation" defaultValue={initial('occupation')}
+              className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+            >
+              <option value="">{t("All Occupations")}</option>
+              {Object.entries(OCCUPATIONS).map(([code, labels]) => (
+                <option key={code} value={code}>
+                  {isAr ? labels.ar : labels.en}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label={t("Religion filter")}
+              name="religion" defaultValue={initial('religion')}
+              className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+            >
+              <option value="">{t("Any Religion")}</option>
+              <option value="MUSLIM">{t("Muslim")}</option>
+              <option value="NON_MUSLIM">{t("Non-Muslim")}</option>
+            </select>
+            <select
+              aria-label={t("Marital status filter")}
+              name="maritalStatus" defaultValue={initial('maritalStatus')}
+              className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+            >
+              <option value="" hidden>{t("Any Marital Status")}</option>
+              <option value="SINGLE">{t("Single")}</option>
+              <option value="MARRIED">{t("Married")}</option>
+            </select>
+            <select
+              aria-label={t("Domestic skill filter")}
+              name="skill" defaultValue={initial('skill')}
+              className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+            >
+              <option value="">{t("Any Specific Skill")}</option>
+              {SKILL_LABELS.map((s) => (
+                <option key={s.key} value={s.key}>
+                  Has Skill: {isAr ? s.ar : s.en}
+                </option>
+              ))}
+            </select>
+            <div className="col-span-2 grid grid-cols-2 gap-2 xl:col-span-1">
+              <input
+                type="number"
+                min={18}
+                max={60}
+                name="minAge" defaultValue={initial('minAge')}
+                aria-label={t("Minimum age")}
+                placeholder={t("Min age")}
+                className="min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-xs"
+              />
+              <input
+                type="number"
+                min={18}
+                max={60}
+                name="maxAge" defaultValue={initial('maxAge')}
+                aria-label={t("Maximum age")}
+                placeholder={t("Max age")}
+                className="min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-xs"
+              />
+            </div>
           </div>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <details className="min-w-0 flex-1" open={Boolean(initial('occupation') || initial('religion') || initial('maritalStatus') || initial('skill') || initial('minAge') || initial('maxAge')) || undefined}>
-              <summary className="cursor-pointer py-1 text-xs font-semibold text-blue-800">{t("More filters")}</summary>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-                <select
-                  aria-label={t("Occupation filter")}
-                  name="occupation" defaultValue={initial('occupation')}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                >
-                  <option value="">{t("All Occupations")}</option>
-                  {Object.entries(OCCUPATIONS).map(([code, labels]) => (
-                    <option key={code} value={code}>
-                      {isAr ? labels.ar : labels.en}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label={t("Religion filter")}
-                  name="religion" defaultValue={initial('religion')}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                >
-                  <option value="">{t("Any Religion")}</option>
-                  <option value="MUSLIM">{t("Muslim")}</option>
-                  <option value="NON_MUSLIM">{t("Non-Muslim")}</option>
-                </select>
-                <select
-                  aria-label={t("Marital status filter")}
-                  name="maritalStatus" defaultValue={initial('maritalStatus')}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                >
-                  <option value="">{t("Any Marital Status")}</option>
-                  <option value="SINGLE">{t("Single")}</option>
-                  <option value="MARRIED">{t("Married")}</option>
-                  <option value="DIVORCED">{t("Divorced")}</option>
-                  <option value="WIDOWED">{t("Widowed")}</option>
-                </select>
-                <select
-                  aria-label={t("Domestic skill filter")}
-                  name="skill" defaultValue={initial('skill')}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                >
-                  <option value="">{t("Any Specific Skill")}</option>
-                  {SKILL_LABELS.map((s) => (
-                    <option key={s.key} value={s.key}>
-                      Has Skill: {isAr ? s.ar : s.en}
-                    </option>
-                  ))}
-                </select>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={18}
-                    max={60}
-                    name="minAge" defaultValue={initial('minAge')}
-                    aria-label={t("Minimum age")}
-                    placeholder={t("Min age")}
-                    className="w-1/2 rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-                  />
-                  <input
-                    type="number"
-                    min={18}
-                    max={60}
-                    name="maxAge" defaultValue={initial('maxAge')}
-                    aria-label={t("Maximum age")}
-                    placeholder={t("Max age")}
-                    className="w-1/2 rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-                  />
-                </div>
-              </div>
-            </details>
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button type="reset" onClick={() => setSearchParams({})} className="portal-action">{t("Reset")}</button>
+            <button type="submit" className="portal-action portal-action-primary">
+              <Search size={15} aria-hidden="true" />{t("Search")}
+            </button>
           </div>
         </form>
 

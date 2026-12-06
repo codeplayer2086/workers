@@ -48,3 +48,26 @@ test('all three documents use only the supplied full-width company frame', () =>
     assert.ok(!empty.includes('LEGACY COMPANY TITLE'));
   }
 });
+
+test('CV3 uses the available passport copy when passport details are enabled', () => {
+  const passportCopyPath = '/api/files/docs/test-passport.webp';
+  const withCopy = { ...candidate, passportCopyPath };
+  const render = (layout: 'CV' | 'CV3' | 'BIODATA', hidePassport = false) => renderToStaticMarkup(
+    <CVDocumentA4 candidate={withCopy} company={null} template={hidePassport ? { showPassportNumber: false } as any : null}
+      language="EN" layout={layout} />
+  );
+  assert.ok(render('CV3').includes(passportCopyPath));
+  assert.ok(!render('CV3', true).includes(passportCopyPath));
+  assert.ok(!render('CV').includes(passportCopyPath));
+  assert.ok(!render('BIODATA').includes(passportCopyPath));
+});
+
+test('CV3 shows birth and passport dates as DD/MM/YYYY in both languages', () => {
+  const dates = {
+    ...candidate, passportIssueDate: '2025-11-07T00:00:00Z', passportExpiryDate: '2030-11-06T00:00:00Z',
+  };
+  for (const language of ['EN', 'AR'] as const) {
+    const html = renderToStaticMarkup(<CVDocumentA4 candidate={dates} company={null} template={null} language={language} layout="CV3" />);
+    for (const displayed of ['15/08/1997', '07/11/2025', '06/11/2030']) assert.ok(html.includes(displayed));
+  }
+});

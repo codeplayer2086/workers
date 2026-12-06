@@ -63,16 +63,18 @@ export function WorkerMultiStepForm({
   approvalWorkflow = false,
   saveOnly = false,
   saveLabel = 'Save profile',
+  requirePassportImage = false,
 }: {
   saveOnly?: boolean;
   saveLabel?: string;
+  requirePassportImage?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   approvalWorkflow?: boolean;
   initialWorker?: WorkerDetail;
   submitting: boolean;
   onSubmit: (
     payload: WorkerFormPayload,
-    photos: { faceFile: File | null; fullBodyFile: File | null }
+    photos: { faceFile: File | null; fullBodyFile: File | null; passportImage?: File | null }
   ) => Promise<void>;
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -81,6 +83,7 @@ export function WorkerMultiStepForm({
 
   const [faceFile, setFaceFile] = useState<File | null>(null);
   const [fullBodyFile, setFullBodyFile] = useState<File | null>(null);
+  const [passportImage, setPassportImage] = useState<File | null>(null);
   const [facePreview, setFacePreview] = useState<string | null>(
     initialWorker?.facePhotoPath ?? null
   );
@@ -88,7 +91,7 @@ export function WorkerMultiStepForm({
     initialWorker?.fullBodyPhotoPath ?? null
   );
 
-  const [form, setForm] = useState<WorkerFormPayload>(() => ({
+  const [form, setFormState] = useState<WorkerFormPayload>(() => ({
     status: initialWorker?.status ?? 'DRAFT',
     fullNameEn: initialWorker?.fullNameEn ?? '',
     fullNameAr: initialWorker?.fullNameAr ?? '',
@@ -132,6 +135,11 @@ export function WorkerMultiStepForm({
     notesEn: initialWorker?.notesEn ?? '',
     notesAr: initialWorker?.notesAr ?? '',
   }));
+
+  const setForm = (next: React.SetStateAction<WorkerFormPayload>) => {
+    setFormState(next);
+    onDirtyChange?.(true);
+  };
 
   const handleFaceSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -200,7 +208,12 @@ export function WorkerMultiStepForm({
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    await onSubmit({ ...form, status: targetStatus }, { faceFile, fullBodyFile });
+    if (requirePassportImage && !passportImage) {
+      setFormError('Upload an image of the passport information page.');
+      document.getElementById('wkr-passport-image')?.focus();
+      return;
+    }
+    await onSubmit({ ...form, status: targetStatus }, { faceFile, fullBodyFile, passportImage });
   };
 
   const renderPreviewImage = (src: string, alt: string, className: string) => {
@@ -292,6 +305,24 @@ export function WorkerMultiStepForm({
               </div>
             </div>
           </div>
+          {requirePassportImage && (
+            <label htmlFor="wkr-passport-image" className="block space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+              <span className="block text-xs font-semibold text-slate-800">Passport information page *</span>
+              <input
+                id="wkr-passport-image"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                required
+                disabled={submitting}
+                onChange={event => {
+                  setPassportImage(event.target.files?.[0] ?? null);
+                  setFormError(null);
+                }}
+                className="block w-full min-w-0 text-xs text-slate-700 file:mr-2 file:rounded-lg file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:font-semibold"
+              />
+              <span className="block text-[11px] text-slate-500">Upload a clear JPG, PNG, or WebP image up to 12 MB.</span>
+            </label>
+          )}
         </section>
 
         {/* 2. Basic & Passport Grid (Fast 3-Column Layout like Reference Form) */}

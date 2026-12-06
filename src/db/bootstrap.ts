@@ -9,6 +9,17 @@ import { workers } from './schema.ts';
 const WORKER_STATUS_COLUMN = `${workers.status.getSQLType()} NOT NULL DEFAULT 'DRAFT'`;
 
 const MYSQL_DDL_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS local_agents (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    full_name VARCHAR(255) NOT NULL,
+    phone_number VARCHAR(64) NOT NULL,
+    address TEXT NULL,
+    nid_number VARCHAR(64) NULL,
+    portrait_path VARCHAR(255) NULL,
+    INDEX local_agents_name_idx (full_name, id),
+    UNIQUE INDEX local_agents_portrait_idx (portrait_path)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS companies (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     name_en VARCHAR(255) NOT NULL,

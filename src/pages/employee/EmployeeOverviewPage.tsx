@@ -1,3 +1,4 @@
+import { formatDate, formatDateTime } from '../../lib/date-format';
 import { WorkerOperationsSummary } from '../../components/contracts/WorkerOperationsSummary';
 import { ContractLifecycleSummary } from '../../components/contracts/ContractLifecycleSummary';
 import { useEffect, useState } from 'react';
@@ -53,7 +54,7 @@ export function EmployeeOverviewPage() {
       primaryAction={data?.lastLoginAt && (
         <p className="flex items-center gap-2 text-xs text-slate-600">
           <CalendarDays size={16} aria-hidden="true" />
-          Last login: {new Date(data.lastLoginAt).toLocaleString()}
+          Last login: {formatDateTime(data.lastLoginAt)}
         </p>
       )}>
       <WorkerOperationsSummary />
@@ -142,7 +143,7 @@ export function EmployeeOverviewPage() {
                         <span>
                           <strong className="block">{item.titleEn}</strong>
                           <span className="block text-slate-600">{item.subtitle}</span>
-                          <time className="text-slate-500" dateTime={item.timestamp}>{new Date(item.timestamp).toLocaleDateString()}</time>
+                          <time className="text-slate-500" dateTime={item.timestamp}>{formatDate(item.timestamp)}</time>
                         </span>
                       </Link>
                     </li>

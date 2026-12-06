@@ -2,18 +2,20 @@ import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Building2, ClipboardList, Globe2, House, LogOut, Menu, MessageCircle, Plane,
+  BookUser, Building2, ClipboardList, Globe2, House, LogOut, Menu, MessageCircle, Plane,
   Search, Send, ShieldCheck, UserCheck, UserCircle, UserPlus, Users, Wallet, X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 const workerDirectory = '/employee/workers';
 const agentDirectory = '/agent/candidates';
+const agentList = { label: 'Agent List', to: '/agent-list', icon: BookUser, nested: true };
 const profile = { label: 'My Account', to: '/profile', icon: UserCircle };
 const navigation = {
   ADMIN: [
     { label: 'Dashboard', to: '/admin', icon: House },
     { label: 'Workers', to: workerDirectory, icon: Users, nested: true },
+    agentList,
     { label: 'Cash Flow', to: '/cash-flow', icon: Wallet },
     { label: 'Employees', to: '/admin/employees', icon: UserCheck },
     { label: 'Companies & CV', to: '/admin/companies', icon: Building2 },
@@ -23,6 +25,7 @@ const navigation = {
   EMPLOYEE: [
     { label: 'Dashboard', to: '/employee', icon: House },
     { label: 'Workers', to: workerDirectory, icon: Users, nested: true },
+    agentList,
     { label: 'Cash Flow', to: '/cash-flow', icon: Wallet },
     profile,
   ],
@@ -100,9 +103,9 @@ export function DashboardShell({
     user.role === 'ADMIN'
       ? user.isSuperAdmin
         ? [
-            ...navigation.ADMIN.slice(0, 2),
+            ...navigation.ADMIN.slice(0, 3),
             { label: 'Admins', to: '/admin/admins', icon: ShieldCheck },
-            ...navigation.ADMIN.slice(2),
+            ...navigation.ADMIN.slice(3),
           ]
         : navigation.ADMIN
       : navigation[user.role];

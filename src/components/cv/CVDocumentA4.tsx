@@ -1,3 +1,4 @@
+import { formatCalendarDate } from '../../lib/date-format';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   calculateAge, getOccupationLabel, getEducationLabel, getNationalityLabel,
@@ -34,11 +35,6 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
   const ar = language === 'AR';
   const t = (en: string, arabic: string) => ar ? arabic : en;
   const name = ar ? c.fullNameAr || c.fullNameEn : c.fullNameEn;
-  const date = (value?: string | null) => {
-    if (!value) return '—';
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? '—' : parsed.toISOString().slice(0, 10);
-  };
   const visible = template?.visibleFields;
   const showPassport = template?.showPassportNumber !== false;
   const showSalary = template?.showSalary !== false;
@@ -59,7 +55,7 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
   const personal: Row[] = [
     nationalityRow,
     ['Religion', 'الديانة', getReligionLabel(c.religion, c.gender, language)],
-    ['Date of birth', 'تاريخ الميلاد', date(c.dateOfBirth)], ageRow,
+    ['Date of birth', 'تاريخ الميلاد', formatCalendarDate(c.dateOfBirth)], ageRow,
     ...(visible?.placeOfBirth !== false ? [['Place of birth', 'مكان الميلاد', ar ? c.placeOfBirthAr || c.placeOfBirthEn : c.placeOfBirthEn] as Row] : []),
     ['Marital status', 'الحالة الاجتماعية', getMaritalStatusLabel(c.maritalStatus, c.gender, language)],
     ...(visible?.children !== false ? [childrenRow] : []),
@@ -70,8 +66,8 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
   const passportRows: Row[] = showPassport ? [
     ['Passport number', 'رقم جواز السفر', c.passportNumber],
     ['Place of issue', 'مكان الإصدار', '—'],
-    ['Date of issue', 'تاريخ الإصدار', date(c.passportIssueDate)],
-    ['Date of expiry', 'تاريخ الانتهاء', date(c.passportExpiryDate)],
+    ['Date of issue', 'تاريخ الإصدار', formatCalendarDate(c.passportIssueDate)],
+    ['Date of expiry', 'تاريخ الانتهاء', formatCalendarDate(c.passportExpiryDate)],
   ] : [];
   const summary: Row[] = [
     ['Post applied for', 'الوظيفة', occupation],
@@ -90,7 +86,11 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
   const heading = (en: string, arabic: string) => <h3 style={{ margin: 0, minHeight: 23, boxSizing: 'border-box', padding: '4px 6px', borderBottom: `1px solid ${border}`, textAlign: 'center', fontSize: 11, fontWeight: 700 }}>{t(en, arabic)}</h3>;
   const section = (en: string, arabic: string, body: React.ReactNode) => <section style={{ border: `1px solid ${border}`, borderRadius: layout === 'CV3' ? 9 : 0, overflow: 'hidden' }}>{heading(en, arabic)}{body}</section>;
   const photo = (src: string | null, height: number, portrait = false) => <div style={{ height, minWidth: 0, boxSizing: 'border-box', border: portrait ? '1px solid #777' : undefined, borderRadius: portrait ? 5 : undefined, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{src ? <PrivateImage src={src} alt={t('Worker photograph', 'صورة العامل')} style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : <span style={{ color: '#888', fontSize: 10 }}>{t('Photo unavailable', 'الصورة غير متوفرة')}</span>}</div>;
-  const passportCopy = (height: number) => <div style={{ height, boxSizing: 'border-box', border: '1px solid #aaa', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#888', fontSize: 10 }}>{t('Passport copy unavailable', 'نسخة جواز السفر غير متوفرة')}</div>;
+  const passportCopy = (height: number) => <div style={{ height, boxSizing: 'border-box', border: '1px solid #aaa', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#888', fontSize: 10 }}>
+    {layout === 'CV3' && showPassport && c.passportCopyPath ? (
+      <PrivateImage src={c.passportCopyPath} alt={t('Passport copy', 'نسخة جواز السفر')} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+    ) : t('Passport copy unavailable', 'نسخة جواز السفر غير متوفرة')}
+  </div>;
   const countryRows = (c.previousCountries || []).map(p => [getCountryLabel(p.countryCode, language), `${p.years} ${t('years', 'سنوات')}`]);
   const countries = countryRows.length ? countryRows.map(r => r[0]).join(', ') : '—';
   const periods = countryRows.length ? countryRows.map(r => r[1]).join(', ') : `${c.experienceYears} ${t('years', 'سنوات')}`;

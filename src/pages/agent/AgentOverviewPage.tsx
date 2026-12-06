@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../lib/date-format';
 import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -123,7 +124,7 @@ export function AgentOverviewPage() {
                         </p>
                       </div>
                       <span className="font-mono-tabular text-xs text-slate-500">
-                        {new Date(item.downloadedAt).toLocaleString()}
+                        {formatDateTime(item.downloadedAt)}
                       </span>
                     </div>
                   ))}

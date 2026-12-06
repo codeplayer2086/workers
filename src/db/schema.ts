@@ -5,6 +5,7 @@ import {
   text,
   int,
   boolean,
+  date,
   datetime,
   timestamp,
   json,
@@ -107,6 +108,18 @@ export const users = mysqlTable(
   },
   (table) => [index('users_role_company_idx').on(table.role, table.companyId), uniqueIndex('users_one_active_company').on(table.activeCompanyId)]
 );
+
+export const localAgents = mysqlTable('local_agents', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  fullName: varchar('full_name', { length: 255 }).notNull(),
+  phoneNumber: varchar('phone_number', { length: 64 }).notNull(),
+  address: text('address'),
+  nidNumber: varchar('nid_number', { length: 64 }),
+  portraitPath: varchar('portrait_path', { length: 255 }),
+}, (table) => [
+  index('local_agents_name_idx').on(table.fullName, table.id),
+  uniqueIndex('local_agents_portrait_idx').on(table.portraitPath),
+]);
 
 export const workers = mysqlTable(
   'workers',
@@ -358,10 +371,13 @@ export const cashFlowEntries = mysqlTable('cash_flow_entries', {
   placementId: varchar('placement_id', { length: 64 }),
   id: varchar('id', { length: 64 }).primaryKey(),
   type: mysqlEnum('type', ['PAYMENT', 'DEPOSIT']).notNull(),
-  workerId: varchar('worker_id', { length: 64 }).notNull().references(() => workers.id, { onDelete: 'restrict' }),
+  workerId: varchar('worker_id', { length: 64 }).references(() => workers.id, { onDelete: 'restrict' }),
   companyId: varchar('company_id', { length: 64 }).references(() => companies.id, { onDelete: 'restrict' }),
   amount: decimal('amount', { precision: 14, scale: 2 }).notNull(),
   currency: varchar('currency', { length: 3 }).notNull(),
+  transactionDate: date('transaction_date', { mode: 'string' }),
+  transactionReference: varchar('transaction_reference', { length: 120 }),
+  paymentMethod: mysqlEnum('payment_method', ['CASH', 'BANK', 'OTHER']),
   comment: text('comment'),
   createdById: varchar('created_by_id', { length: 64 }).notNull().references(() => users.id, { onDelete: 'restrict' }),
   createdAt: timestamp('created_at').notNull().defaultNow(),

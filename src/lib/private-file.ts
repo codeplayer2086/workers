@@ -17,11 +17,12 @@ export async function fetchAuthenticatedDataUrl(src: string): Promise<string> {
   if (!src) return src;
   if (src.startsWith('data:')) return src;
 
+  const noStore = src.startsWith('/api/files/local-agent-portraits/') || src.startsWith('/api/files/docs/');
   const cacheKey = buildCacheKey(src);
-  const resolved = resolvedDataUrlCache.get(cacheKey);
+  const resolved = noStore ? undefined : resolvedDataUrlCache.get(cacheKey);
   if (resolved) return resolved;
 
-  const cached = dataUrlCache.get(cacheKey);
+  const cached = noStore ? undefined : dataUrlCache.get(cacheKey);
   if (cached) return cached;
 
   const task = (async () => {
@@ -30,6 +31,7 @@ export async function fetchAuthenticatedDataUrl(src: string): Promise<string> {
     const res = await fetch(src, {
       headers,
       credentials: 'include',
+      cache: noStore ? 'no-store' : 'default',
     });
     if (!res.ok) {
       throw new Error(`Failed to load image (${res.status})`);
@@ -47,14 +49,14 @@ export async function fetchAuthenticatedDataUrl(src: string): Promise<string> {
       reader.onerror = () => reject(new Error('Failed to read image blob'));
       reader.readAsDataURL(blob);
     });
-    resolvedDataUrlCache.set(cacheKey, dataUrl);
+    if (!noStore) resolvedDataUrlCache.set(cacheKey, dataUrl);
     return dataUrl;
   })().catch((err) => {
     dataUrlCache.delete(cacheKey);
     throw err;
   });
 
-  dataUrlCache.set(cacheKey, task);
+  if (!noStore) dataUrlCache.set(cacheKey, task);
   return task;
 }
 
