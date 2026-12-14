@@ -4,7 +4,10 @@ import {
   parseWhatsAppNumberCheckResponse,
   resolveWhatsAppGatewayConfig,
   stripBase64DataUrl,
+  type WhatsAppCvFormat,
+  type WhatsAppDispatchStatus,
 } from './whatsapp-utils.ts';
+import { prepareWhatsAppCloudCv, resolveWhatsAppCloudConfig } from './whatsapp-cloud.ts';
 
 export class GatewayNotConfiguredError extends Error {
   constructor(
@@ -15,12 +18,35 @@ export class GatewayNotConfiguredError extends Error {
   }
 }
 
-export function getCentralGatewayStatus() {
-  const cfg = resolveWhatsAppGatewayConfig(process.env);
+export function getCentralGatewayStatus(env = process.env): WhatsAppDispatchStatus {
+  const cfg = resolveWhatsAppGatewayConfig(env);
+  const cloud = resolveWhatsAppCloudConfig(env);
+  const formats: WhatsAppCvFormat[] = ['PDF', 'PNG'];
   return {
-    configured: cfg.configured,
+    configured: Boolean(cloud) || cfg.configured,
+    provider: cloud ? 'cloud' : cfg.configured ? 'gateway' : 'direct',
+    automatedFormats: cloud ? formats.filter(format => cloud.templates[format]) : cfg.configured ? formats : [],
+    canVerifyNumbers: cfg.configured,
     centralInstanceSet: cfg.centralInstance.length > 0,
   };
+}
+
+export async function prepareCentralWhatsAppCv(cv: {
+  format: WhatsAppCvFormat;
+  language: 'EN' | 'AR';
+  fileBase64: string;
+  fileName: string;
+  worker: string;
+  note: string;
+  caption: string;
+}) {
+  const cloud = resolveWhatsAppCloudConfig(process.env);
+  if (cloud) {
+    const send = await prepareWhatsAppCloudCv(cloud, cv);
+    return (recipient: { phoneNumber: string }) => send(recipient.phoneNumber);
+  }
+  return (recipient: { phoneNumber: string; whatsappJid: string | null }) =>
+    sendCvMediaViaCentralWhatsApp({ ...cv, recipientJidOrPhone: recipient.whatsappJid || recipient.phoneNumber });
 }
 
 export async function verifyNumberOnCentralWhatsApp(cleanPhone: string): Promise<{
@@ -74,7 +100,7 @@ export async function verifyNumberOnCentralWhatsApp(cleanPhone: string): Promise
   }
 }
 
-export async function sendCvMediaViaCentralWhatsApp(params: {
+async function sendCvMediaViaCentralWhatsApp(params: {
   recipientJidOrPhone: string;
   format: 'PDF' | 'PNG';
   fileBase64: string;

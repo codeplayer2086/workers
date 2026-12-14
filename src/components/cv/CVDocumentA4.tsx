@@ -16,10 +16,11 @@ interface Props {
   template: CompanyCvTemplate | null;
   language: CvLang;
   layout?: CvLayout;
+  hideSensitiveDetails?: boolean;
 }
 
 export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVDocumentA4(
-  { candidate: c, company, template, language, layout = 'CV' }, ref,
+  { candidate: c, company, template, language, layout = 'CV', hideSensitiveDetails = false }, ref,
 ) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
@@ -36,9 +37,11 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
   const t = (en: string, arabic: string) => ar ? arabic : en;
   const name = ar ? c.fullNameAr || c.fullNameEn : c.fullNameEn;
   const visible = template?.visibleFields;
-  const showPassport = template?.showPassportNumber !== false;
+  const showPassport = !hideSensitiveDetails && template?.showPassportNumber !== false;
   const showSalary = template?.showSalary !== false;
   const border = layout === 'CV' ? '#32b9ef' : '#777';
+  const headerBg = template?.secondaryColor ?? '#f1f5f9';
+  const headerText = template?.primaryColor ?? '#0f172a';
   const nationality = getNationalityLabel(c.nationality, c.gender, language);
   const age = c.dateOfBirth ? c.age ?? calculateAge(c.dateOfBirth) : '—';
   const salary = c.expectedSalarySar == null ? '—' : `${c.expectedSalarySar} SAR`;
@@ -84,22 +87,91 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
     <td dir="rtl" style={{ ...cell, border: ruled ? cell.border : 'none', width: '26%', fontWeight: 700 }}>{arabic}</td>
   </tr>)}</tbody></table>;
   const section = (en: string, arabic: string, body: React.ReactNode, { headingSize = 11, stretch = false } = {}) => (
-    <section style={{ border: `1px solid ${border}`, borderRadius: layout === 'CV3' ? 9 : 0, overflow: 'hidden',
-      ...(stretch ? { display: 'flex', flexDirection: 'column', flex: 1 } : {}) }}>
-      <h3 style={{ margin: 0, minHeight: 23, boxSizing: 'border-box', padding: '4px 6px', borderBottom: `1px solid ${border}`, textAlign: 'center', fontSize: headingSize, fontWeight: 700 }}>{t(en, arabic)}</h3>
+    <section
+      style={{
+        border: `1px solid ${border}`,
+        borderRadius: layout === 'CV3' ? 9 : 0,
+        overflow: 'hidden',
+        ...(stretch ? { display: 'flex', flexDirection: 'column', flex: 1 } : {}),
+      }}
+    >
+      <h3
+        style={{
+          margin: 0,
+          minHeight: 24,
+          boxSizing: 'border-box',
+          padding: '5px 8px',
+          borderBottom: `1px solid ${border}`,
+          backgroundColor: headerBg,
+          color: headerText,
+          textAlign: 'center',
+          fontSize: headingSize,
+          fontWeight: 700,
+          letterSpacing: ar ? 0 : '0.03em',
+        }}
+      >
+        {t(en, arabic)}
+      </h3>
       {body}
     </section>
   );
-  const photo = (src: string | null, height: number, portrait = false) => <div style={{ height, minWidth: 0, boxSizing: 'border-box', border: portrait ? '1px solid #777' : undefined, borderRadius: portrait ? 5 : undefined, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{src ? <PrivateImage src={src} alt={t('Worker photograph', 'صورة العامل')} style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : <span style={{ color: '#888', fontSize: 10 }}>{t('Photo unavailable', 'الصورة غير متوفرة')}</span>}</div>;
-  const passportCopy = (height: number) => <div style={{ height, boxSizing: 'border-box', border: '1px solid #aaa', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#888', fontSize: 10 }}>
-    {layout === 'CV3' && showPassport && c.passportCopyPath ? (
-      <PrivateImage src={c.passportCopyPath} alt={t('Passport copy', 'نسخة جواز السفر')} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-    ) : t('Passport copy unavailable', 'نسخة جواز السفر غير متوفرة')}
-  </div>;
+  const photo = (src: string | null, height: number | string, portrait = false) => (
+    <div
+      style={{
+        width: '100%',
+        height,
+        minWidth: 0,
+        boxSizing: 'border-box',
+        border: portrait ? '1px solid #777' : undefined,
+        borderRadius: portrait ? 5 : undefined,
+        overflow: 'hidden',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {src ? (
+        <PrivateImage
+          src={src}
+          alt={t('Worker photograph', 'صورة العامل')}
+          style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+        />
+      ) : (
+        <span style={{ color: '#888', fontSize: 10 }}>
+          {t('Photo unavailable', 'الصورة غير متوفرة')}
+        </span>
+      )}
+    </div>
+  );
+  const passportCopy = (height: number | string) => (
+    <div
+      style={{
+        width: '100%',
+        height,
+        boxSizing: 'border-box',
+        border: '1px solid #aaa',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: '#888',
+        fontSize: 10,
+      }}
+    >
+      {layout === 'CV3' && showPassport && c.passportCopyPath ? (
+        <PrivateImage
+          src={c.passportCopyPath}
+          alt={t('Passport copy', 'نسخة جواز السفر')}
+          style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+        />
+      ) : (
+        t('Passport copy unavailable', 'نسخة جواز السفر غير متوفرة')
+      )}
+    </div>
+  );
   const countryRows = (c.previousCountries || []).map(p => [getCountryLabel(p.countryCode, language), `${p.years} ${t('years', 'سنوات')}`]);
   const countries = countryRows.length ? countryRows.map(r => r[0]).join(', ') : '—';
   const periods = countryRows.length ? countryRows.map(r => r[1]).join(', ') : `${c.experienceYears} ${t('years', 'سنوات')}`;
-  const experience = table([['Country', 'الدولة', countries], ['Period', 'المدة', periods], ...(visible?.notes !== false ? [['Note', 'ملاحظة', notes] as Row] : [])]);
+  const experience = table([['Country', 'الدولة', countries], ['Period', 'المدة', periods], ...(!hideSensitiveDetails && visible?.notes !== false ? [['Note', 'ملاحظة', notes] as Row] : [])]);
   const skillKeys = ['arabic_cooking', 'baby_care', 'cleaning', 'ironing'];
   const skillName = (key: string) => SKILL_LABELS.find(s => s.key === key);
   const skillValue = (key: string) => {
@@ -127,14 +199,18 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
     {header}
     {layout === 'CV' ? <>
       <h2 style={{ textAlign: 'center', fontSize: 20, margin: 0, border: `1px solid ${border}`, padding: 7 }}>{t('Curriculum Vitae', 'السيرة الذاتية')}</h2>
-      {table([nameRow, nationalityRow, ageRow, ...(template?.showBorderAndIqama !== false ? [['Border No.', 'الرقم الحدودي', c.borderNumber], ['Iqama No.', 'رقم الإقامة', c.iqamaNumber]] as Row[] : []), ['Experience (specify locations)', 'الخبرة العملية', c.experienceYears > 0 ? t('YES', 'نعم') : t('NO', 'لا')], ['Agency code', 'رمز المكتب', c.agencyCode]])}
+      {table([nameRow, nationalityRow, ageRow, ...(!hideSensitiveDetails && template?.showBorderAndIqama !== false ? [['Border No.', 'الرقم الحدودي', c.borderNumber], ['Iqama No.', 'رقم الإقامة', c.iqamaNumber]] as Row[] : []), ['Experience (specify locations)', 'الخبرة العملية', c.experienceYears > 0 ? t('YES', 'نعم') : t('NO', 'لا')], ['Agency code', 'رمز المكتب', c.agencyCode]])}
       <div style={{ display: 'grid', gridTemplateColumns: '60% 40%', marginTop: 10, alignItems: 'stretch' }}>
         <div>
           {section('PERSONAL INFORMATION', 'المعلومات الشخصية', table(cvPersonal, true, 14), { headingSize: 13 })}
           {section('LANGUAGE PROFICIENCY', 'اللغات', table(languages, true, 14), { headingSize: 13 })}
           {showSalary && table([['Salary', 'الراتب', salary]])}
         </div>
-        <div style={{ border: `1px solid ${border}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{photo(c.fullBodyPhotoPath, 455)}</div>
+        <div style={{ position: 'relative', border: `1px solid ${border}`, borderLeft: 'none', overflow: 'hidden' }}>
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            {photo(c.fullBodyPhotoPath, '100%')}
+          </div>
+        </div>
       </div>
       {section('WORK EXPERIENCE', 'خبرات العمل', experience)}
     </> : layout === 'CV3' ? <>
@@ -156,7 +232,14 @@ export const CVDocumentA4 = React.forwardRef<HTMLDivElement, Props>(function CVD
       {table([nameRow, ...(visible?.height !== false ? [heightRow] : []), ...(visible?.weight !== false ? [weightRow] : [])])}
       {section('Details of application', 'تفاصيل الطلب', table(personal.slice(0, 4)))}
       {table(skillKeys.map(key => [skillName(key)?.en || key, skillName(key)?.ar || key, skillValue(key)] as Row))}
-      <div style={{ display: 'grid', gridTemplateColumns: '48% 52%' }}><div>{visible?.children !== false && table([childrenRow])}{section('Knowledge of language', 'معرفة اللغة', <table style={{ width: '100%', fontSize: 'inherit', fontFamily: 'inherit', borderCollapse: 'collapse' }}><tbody><tr><th style={cell}>{t('Language', 'اللغة')}</th><th style={cell}>{t('Write', 'الكتابة')}</th><th style={cell}>{t('Speak', 'التحدث')}</th></tr>{languages.map(([en, arabic, level]) => <tr key={en}><td style={cell}>{t(en, arabic)}</td><td style={{ ...cell, textAlign: 'center' }}>—</td><td style={{ ...cell, textAlign: 'center' }}>{level}</td></tr>)}</tbody></table>)}{section('Previous experience', 'الخبرة السابقة', experience)}</div><div style={{ padding: 12, border: `1px solid ${border}` }}>{passportCopy(240)}</div></div>
+      <div style={{ display: 'grid', gridTemplateColumns: '48% 52%' }}>
+        <div>{visible?.children !== false && table([childrenRow])}{section('Knowledge of language', 'معرفة اللغة', <table style={{ width: '100%', fontSize: 'inherit', fontFamily: 'inherit', borderCollapse: 'collapse' }}><tbody><tr><th style={cell}>{t('Language', 'اللغة')}</th><th style={cell}>{t('Write', 'الكتابة')}</th><th style={cell}>{t('Speak', 'التحدث')}</th></tr>{languages.map(([en, arabic, level]) => <tr key={en}><td style={cell}>{t(en, arabic)}</td><td style={{ ...cell, textAlign: 'center' }}>—</td><td style={{ ...cell, textAlign: 'center' }}>{level}</td></tr>)}</tbody></table>)}{section('Previous experience', 'الخبرة السابقة', experience)}</div>
+        <div style={{ position: 'relative', border: `1px solid ${border}`, borderLeft: 'none', overflow: 'hidden' }}>
+          <div style={{ position: 'absolute', inset: 12, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            {passportCopy('100%')}
+          </div>
+        </div>
+      </div>
       <div style={{ border: `1px solid ${border}`, marginTop: 12, padding: 10, textAlign: 'center', minHeight: 18 }}><b>{t('Conditions', 'الشروط')}:</b> —</div>
     </>}
     </div>

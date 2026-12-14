@@ -1,6 +1,7 @@
 export interface TtlCacheOptions {
   ttlMs: number;
   maxEntries?: number;
+  leastRecentlyUsed?: boolean;
 }
 
 interface CacheEntry<V> {
@@ -16,10 +17,12 @@ export class TtlCache<V> {
   private readonly store = new Map<string, CacheEntry<V>>();
   private readonly ttlMs: number;
   private readonly maxEntries: number;
+  private readonly leastRecentlyUsed: boolean;
 
   constructor(options: TtlCacheOptions) {
     this.ttlMs = Math.max(0, options.ttlMs);
     this.maxEntries = Math.max(1, options.maxEntries ?? 500);
+    this.leastRecentlyUsed = options.leastRecentlyUsed ?? false;
   }
 
   get(key: string, now: number = Date.now()): V | undefined {
@@ -28,6 +31,10 @@ export class TtlCache<V> {
     if (entry.expiresAt <= now) {
       this.store.delete(key);
       return undefined;
+    }
+    if (this.leastRecentlyUsed) {
+      this.store.delete(key);
+      this.store.set(key, entry);
     }
     return entry.value;
   }
@@ -54,6 +61,12 @@ export class TtlCache<V> {
 
   delete(key: string): boolean {
     return this.store.delete(key);
+  }
+
+  deleteWhere(matches: (key: string) => boolean): void {
+    for (const key of this.store.keys()) {
+      if (matches(key)) this.store.delete(key);
+    }
   }
 
   clear(): void {

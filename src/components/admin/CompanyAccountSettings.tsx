@@ -23,7 +23,9 @@ export function CompanyAccountSettings({ company }: { company: Company }) {
   }
   useEffect(() => { void load().catch(e => setError(e.message)); }, [company.id]);
   async function save(e: React.FormEvent) {
-    e.preventDefault(); setBusy(true); setError(''); setFeedback('');
+    e.preventDefault();
+    if (busy || !loaded) return;
+    setBusy(true); setError(''); setFeedback('');
     try {
       await apiFetch(`/api/admin/companies/${company.id}/account`, { method: 'PUT', body: JSON.stringify({ accountId: accountId || undefined, email, password }) });
       setPassword(''); await load(); setFeedback('Company credentials saved. The selected login is enabled; other linked accounts are disabled.');
@@ -49,7 +51,9 @@ export function CompanyAccountSettings({ company }: { company: Company }) {
       </label>}
       <label className="block text-sm">Company email<input type="email" required value={email} onChange={e => setEmail(e.target.value)} className="mt-1 block w-full rounded border p-2" /></label>
       <label className="block text-sm">New company password<input type="password" autoComplete="new-password" required minLength={MIN_PASSWORD_LENGTH} value={password} onChange={e => setPassword(e.target.value)} className="mt-1 block w-full rounded border p-2" /></label>
-      <button disabled={busy || !loaded} className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save credentials & enable login'}</button>
+      <button type="submit" disabled={busy || !loaded} className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50">
+        {busy ? 'Saving…' : selected && !selected.credentialsPending ? 'Reset password & enable login' : 'Save credentials & enable login'}
+      </button>
     </form>
     {selected && !selected.credentialsPending && <button type="button" disabled={busy} onClick={() => void toggle()} className="rounded border px-4 py-2 text-sm">{selected.isActive ? 'Disable company login' : 'Enable company login'}</button>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

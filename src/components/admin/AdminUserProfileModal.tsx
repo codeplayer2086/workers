@@ -132,14 +132,14 @@ export function AdminUserProfileModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      className="portal-sheet-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-user-profile-title"
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="portal-sheet-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
+        <div className="portal-sheet-heading flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">
               {user.role === 'COMPANY' ? 'Company Profile & Credentials' : 'Employee Profile & Credentials'}
@@ -155,13 +155,14 @@ export function AdminUserProfileModal({
             type="button"
             onClick={onClose}
             aria-label="Close profile dialog"
-            className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="grid shrink-0 place-items-center rounded-lg border border-slate-200 p-1.5 text-slate-500 max-sm:min-w-11 hover:bg-slate-100 hover:text-slate-900"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="space-y-5 p-6">
+        <form onSubmit={handleSaveChanges} className="portal-sheet-form sm:space-y-4 sm:p-6">
+          <div className="portal-sheet-body space-y-5">
           {error && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
               {error}
@@ -177,7 +178,7 @@ export function AdminUserProfileModal({
           <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
             <div>
               <p className="text-[11px] font-medium text-slate-500">Account Email</p>
-              <p className="mt-0.5 flex items-center gap-1.5 font-mono-tabular text-xs font-semibold text-slate-900">
+              <p className="mt-0.5 flex items-center gap-1.5 font-mono-tabular text-xs font-semibold text-slate-900 [overflow-wrap:anywhere]">
                 <Mail className="h-3.5 w-3.5 text-slate-400" />
                 {user.email}
               </p>
@@ -212,7 +213,7 @@ export function AdminUserProfileModal({
           </div>
 
           {/* Admin Edit Form */}
-          <form onSubmit={handleSaveChanges} className="space-y-4">
+          <div className="space-y-4">
             <h3 className="font-display text-sm font-semibold text-slate-900">
               Update Name, Email & Password
             </h3>
@@ -289,7 +290,9 @@ export function AdminUserProfileModal({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+          </div>
+          </div>
+          <div className="portal-sheet-footer flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -309,7 +312,7 @@ export function AdminUserProfileModal({
                     <span>Delete Account</span>
                   </button>
                 ) : (
-                  <div className="flex items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1.5">
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1.5">
                     <span className="text-xs font-semibold text-red-800">Confirm delete?</span>
                     <button
                       type="button"
@@ -337,9 +340,8 @@ export function AdminUserProfileModal({
               >
                 {saving ? 'Saving...' : 'Save Changes'}
               </button>
-            </div>
-          </form>
-        </div>
+          </div>
+        </form>
       </div>
     </div>
   );

@@ -30,33 +30,42 @@ export interface ArabicWorkerFields {
   notesAr: string;
 }
 
-export async function translateWorkerFieldsToArabic(input: {
+interface WorkerTranslationInput {
   fullNameEn: string;
   placeOfBirthEn?: string | null;
   notesEn?: string | null;
-}): Promise<ArabicWorkerFields> {
-  const fallback: ArabicWorkerFields = {
+}
+
+export function localWorkerArabic(input: WorkerTranslationInput): ArabicWorkerFields {
+  return {
     fullNameAr: transliterateTextToArabicFallback(input.fullNameEn),
     placeOfBirthAr: input.placeOfBirthEn
       ? transliterateTextToArabicFallback(input.placeOfBirthEn)
       : '',
     notesAr: input.notesEn ? input.notesEn : '',
   };
+}
+
+export async function translateWorkerFieldsToArabic(input: WorkerTranslationInput): Promise<ArabicWorkerFields> {
+  const fallback = localWorkerArabic(input);
 
   const ai = getAiClient();
   if (!ai) {
     return fallback;
   }
 
+  const deadline = AbortSignal.timeout(4_000);
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: process.env.GEMINI_TRANSLATION_MODEL || 'gemini-flash-latest',
       contents: JSON.stringify({
         fullNameEn: input.fullNameEn,
         placeOfBirthEn: input.placeOfBirthEn || '',
         notesEn: input.notesEn || '',
       }),
       config: {
+        abortSignal: deadline,
+        httpOptions: { retryOptions: { attempts: 1 } },
         systemInstruction:
           'You are an official Bangladesh-to-Saudi Arabia recruitment translator. Transliterate fullNameEn and placeOfBirthEn accurately into standard formal Arabic script, and translate notesEn into concise, professional Arabic suitable for an official domestic/skilled worker CV in Saudi Arabia. Return only JSON matching the schema.',
         responseMimeType: 'application/json',
@@ -80,7 +89,7 @@ export async function translateWorkerFieldsToArabic(input: {
       notesAr: parsed.notesAr?.trim() || fallback.notesAr,
     };
   } catch (err) {
-    console.warn('Gemini Arabic translation fallback triggered:', err);
+    if (!deadline?.aborted) console.warn('Gemini Arabic translation fallback triggered:', err);
     return fallback;
   }
 }

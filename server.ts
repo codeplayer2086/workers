@@ -1,7 +1,9 @@
 import 'dotenv/config';
-import { completeExpiredWorkerContracts, startWorkerContractClock } from './src/lib/worker-status-service.ts';
-import { installWorkerOperations } from './src/lib/worker-operations-routes.ts';
-import { event as recordWorkerEvent, initializeWorker, transaction as workerTransaction } from './src/lib/worker-operations-service.ts';
+import { hasEmployeePermission, resolveEmployeePermissions } from './src/lib/employee-permissions.ts';
+import { checkWorkerContractClock, startWorkerContractClock } from './src/lib/worker-status-service.ts';
+import { companyCanReadFile, installWorkerOperations } from './src/lib/worker-operations-routes.ts';
+import { currentVideoRevision, decode, event as recordWorkerEvent, initializeWorker, snapshotVideo, transaction as workerTransaction, workerProfile } from './src/lib/worker-operations-service.ts';
+import { workerCoreMissing } from './src/lib/worker-operations-policy.ts';
 import { directoryLifecycleResults, emptyLifecycle } from './src/lib/worker-directory-lifecycle.ts';
 import { LifecycleError, LIFECYCLE_STATUSES } from './src/lib/contract-lifecycle.ts';
 import { installLifecycleRoutes } from './src/lib/lifecycle-routes.ts';
@@ -14,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
+import { z } from 'zod';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
@@ -22,6 +25,7 @@ import multer from 'multer';
 import type { RowDataPacket } from 'mysql2/promise';
 import sharp from 'sharp';
 import { and, count, desc, eq, gte, inArray, like, lte, ne, or, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/mysql2';
 import { db, pool } from './src/db/index.ts';
 import {
   agentCustomers,
@@ -43,9 +47,12 @@ import {
   hashPasswordAsync,
   invalidateUserAuthCache,
   isHttpsRequest,
-  primeUserAuthCache,
   requireAuth,
   requireRole,
+  requireStaffPermission,
+  requirePermissionForEmployee,
+  requireWorkerAccess,
+  employeeWorkerOwner,
   requireSuperAdmin,
   setSessionCookie,
   signSessionToken,
@@ -63,6 +70,7 @@ import {
   createAdminSchema,
   createAgentCustomerSchema,
   createEmployeeSchema,
+  employeePermissionArraySchema,
   cvLogSchema,
   cvTemplateUpdateSchema,
   getPasswordPolicyError,
@@ -79,11 +87,13 @@ import {
   type PrivateFileBucket,
 } from './src/lib/image-storage.ts';
 import {
+  localWorkerArabic,
   translateCompanyNameToArabic,
   translateWorkerFieldsToArabic,
 } from './src/lib/arabic-translator.ts';
 import { calculateAge } from './src/lib/cv-dictionary.ts';
 import { isMysqlConfigured } from './src/lib/runtime-config.ts';
+import { createAsyncCache } from './src/lib/async-cache.ts';
 import { buildWorkerAlerts } from './src/lib/admin-analytics.ts';
 import {
   buildEmployeeNotifications,
@@ -93,12 +103,13 @@ import {
 import {
   buildWhatsAppCvCaption,
   normalizeWhatsAppPhone,
+  canReceiveWhatsAppCv,
   type WhatsAppVerificationStatus,
 } from './src/lib/whatsapp-utils.ts';
 import {
   GatewayNotConfiguredError,
   getCentralGatewayStatus,
-  sendCvMediaViaCentralWhatsApp,
+  prepareCentralWhatsAppCv,
   verifyNumberOnCentralWhatsApp,
 } from './src/lib/whatsapp-gateway.ts';
 import {
@@ -123,6 +134,29 @@ const workerRegistrationUpload = upload.fields([
   { name: 'fullBodyPhoto', maxCount: 1 },
 ]);
 
+type WorkerSaveFile = { bucket: PrivateFileBucket; filePath: string };
+
+async function saveWorkerProfilePhotos(files: Record<string, Express.Multer.File[]> | undefined, id: string, saved: WorkerSaveFile[]) {
+  const save = async (name: string, bucket: 'face' | 'full') => {
+    const file = files?.[name]?.[0];
+    if (!file) return undefined;
+    const filePath = await saveOptimizedPhoto(file.buffer, bucket, id);
+    saved.push({ bucket, filePath });
+    return filePath;
+  };
+  const [face, full] = await Promise.allSettled([save('facePhoto', 'face'), save('fullBodyPhoto', 'full')]);
+  if (face.status === 'rejected') throw face.reason;
+  if (full.status === 'rejected') throw full.reason;
+  return { facePhotoPath: face.value, fullBodyPhotoPath: full.value };
+}
+
+async function removeWorkerSaveFiles(files: WorkerSaveFile[]) {
+  await Promise.all(files.map(async ({ bucket, filePath }) => {
+    const storedPath = resolvePrivateFilePath(bucket, path.basename(filePath));
+    if (storedPath) await fs.promises.unlink(storedPath).catch(() => {});
+  }));
+}
+
 function isSupportedDocument(file: Express.Multer.File): boolean {
   const bytes = file.buffer;
   const signature = bytes.subarray(0, 4).toString();
@@ -146,6 +180,7 @@ async function writeAudit(
       action,
       entityType,
       entityId,
+      workerId: typeof metadata?.workerId === 'string' && metadata.workerId.length <= 64 ? metadata.workerId : null,
       metadata: metadata ?? null,
     });
   } catch (err) {
@@ -186,20 +221,11 @@ async function deleteUserSafely(targetUserId: string, adminActorId: string): Pro
 async function generateNextWorkerCode(): Promise<string> {
   const year = new Date().getUTCFullYear();
   const prefix = `WKR-${year}-`;
-  const existing = await db
-    .select({ workerCode: workers.workerCode })
+  const [result] = await db
+    .select({ maximum: sql<number>`COALESCE(MAX(CAST(SUBSTRING(${workers.workerCode}, ${prefix.length + 1}) AS SIGNED)), 0)`.mapWith(Number) })
     .from(workers)
     .where(like(workers.workerCode, `${prefix}%`));
-
-  let maxNum = 0;
-  for (const row of existing) {
-    const suffix = row.workerCode.replace(prefix, '');
-    const parsed = Number.parseInt(suffix, 10);
-    if (!Number.isNaN(parsed) && parsed > maxNum) {
-      maxNum = parsed;
-    }
-  }
-  return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
+  return `${prefix}${String(Math.max(0, result.maximum) + 1).padStart(4, '0')}`;
 }
 
 async function getCompanyWithTemplate(companyId: string) {
@@ -223,17 +249,7 @@ async function getCompanyWithTemplate(companyId: string) {
 }
 
 async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
-  let userRow:
-    | {
-        id: string;
-        fullName: string;
-        email: string;
-        role: 'ADMIN' | 'EMPLOYEE' | 'COMPANY';
-        companyId: string | null;
-        isActive: boolean;
-        isSuperAdmin: boolean;
-      }
-    | undefined;
+  let userRow: Omit<AuthenticatedUser, 'tokenVersion'> | undefined;
 
   if (typeof userOrId === 'string') {
     const [row] = await db
@@ -245,6 +261,7 @@ async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
         companyId: users.companyId,
         isActive: users.isActive,
         isSuperAdmin: users.isSuperAdmin,
+        permissions: users.permissions,
       })
       .from(users)
       .where(eq(users.id, userOrId))
@@ -269,6 +286,7 @@ async function getUserContextPayload(userOrId: string | AuthenticatedUser) {
       companyId: userRow.companyId,
       isActive: userRow.isActive,
       isSuperAdmin: userRow.isSuperAdmin,
+      permissions: userRow.role === 'EMPLOYEE' ? resolveEmployeePermissions(userRow.permissions) : null,
     },
     company,
     template,
@@ -324,6 +342,14 @@ function createApp() {
     }
   });
   app.use(cookieParser());
+  const adminOverviewCache = createAsyncCache<object>(15_000);
+  app.use('/api', (req, res, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      res.once('finish', () => { if (res.statusCode < 400) adminOverviewCache.clear(); });
+    }
+    next();
+  });
+
 
   // CSRF defense for cookie-authenticated and browser cross-origin state-changing API requests
   app.use('/api', (req, res, next) => {
@@ -463,8 +489,8 @@ function createApp() {
         isActive: userRow.isActive,
         isSuperAdmin: userRow.isSuperAdmin,
         tokenVersion: userRow.tokenVersion,
+        permissions: userRow.role === 'EMPLOYEE' ? resolveEmployeePermissions(userRow.permissions) : null,
       };
-      primeUserAuthCache(authUser);
 
       const token = signSessionToken(userRow.id, userRow.role, userRow.tokenVersion);
       setSessionCookie(req, res, token);
@@ -646,46 +672,28 @@ function createApp() {
       }
 
       if (req.currentUser!.role === 'COMPANY') {
-        const fileUrlPath = `/api/files/${bucket}/${filename}`;
-        if (bucket === 'face' || bucket === 'full') {
-          const matchedWorker = await db
-            .select({ id: workers.id })
-            .from(workers)
-            .where(
-              and(
-                bucket === 'face'
-                  ? eq(workers.facePhotoPath, fileUrlPath)
-                  : eq(workers.fullBodyPhotoPath, fileUrlPath)
-              )
-            )
-            .limit(1);
-          if (matchedWorker.length === 0) {
-            res.status(403).json({ error: 'Access denied: candidate photo is unavailable' });
-            return;
-          }
-        } else if (bucket === 'logos' || bucket === 'headers') {
-          if (!req.currentUser!.companyId) {
-            res.status(403).json({ error: 'Access denied' });
-            return;
-          }
-          const [comp] = await db
-            .select({ logoPath: companies.logoPath, cvHeaderPath: companies.cvHeaderPath })
-            .from(companies)
-            .where(eq(companies.id, req.currentUser!.companyId))
-            .limit(1);
-          if (!comp || (bucket === 'headers' ? comp.cvHeaderPath : comp.logoPath) !== fileUrlPath) {
-            res.status(403).json({ error: 'Access denied: logo belongs to another company' });
-            return;
-          }
+        const companyId = req.currentUser!.companyId;
+        if (!companyId || !await companyCanReadFile(companyId, bucket, filename)) {
+          res.status(403).json({ error: 'File unavailable.' });
+          return;
         }
       }
 
-      if (!fs.existsSync(fullPath)) {
+      const owner = employeeWorkerOwner(req.currentUser);
+      if (owner && (bucket === 'face' || bucket === 'full')) {
+        const column = bucket === 'face' ? workers.facePhotoPath : workers.fullBodyPhotoPath;
+        const [ownedPhoto] = await db.select({ id: workers.id }).from(workers)
+          .where(and(eq(workers.registeredById, owner), eq(column, `/api/files/${bucket}/${filename}`))).limit(1);
+        if (!ownedPhoto) { res.status(403).json({ error: 'File unavailable.' }); return; }
+      }
+
+      if (!await fs.promises.access(fullPath).then(() => true, () => false)) {
         res.status(404).json({ error: 'File not found' });
         return;
       }
 
-      res.setHeader('Cache-Control', bucket === 'docs' ? 'private, no-store' : 'private, max-age=3600');
+      res.setHeader('Cache-Control', bucket === 'docs' ? 'private, no-store'
+        : req.currentUser!.role !== 'ADMIN' ? 'private, no-cache' : 'private, max-age=3600');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.sendFile(fullPath);
     } catch (err) {
@@ -697,223 +705,225 @@ function createApp() {
   // ── ADMIN ENDPOINTS ──────────────────────────────────────────────────────────
   app.get('/api/admin/overview', requireAuth, requireRole('ADMIN'), async (_req, res) => {
     try {
-      const [
-        workerStatusOccGroups,
-        contractedByCompany,
-        activeWorkersForAlerts,
-        allCompanies,
-        userGroups,
-        docCounts,
-        downloadGroups,
-        recentDownloads,
-        recentAudits,
-      ] = await Promise.all([
-        db
-          .select({
-            occupationCode: workers.occupationCode,
-            status: workers.status,
-            count: count(),
-          })
-          .from(workers)
-          .where(activeWorkerFilter)
-          .groupBy(workers.occupationCode, workers.status),
+      const payload = await adminOverviewCache.get(async () => {
+        const now = new Date();
+        const expiryHorizon = new Date(now.getTime() + 181 * 86400000);
+        const missingPhoto = sql`(COALESCE(${workers.facePhotoPath}, '')='' OR COALESCE(${workers.fullBodyPhotoPath}, '')='')`;
+        const missingDocument = sql`NOT EXISTS (SELECT 1 FROM ${workerDocuments} WHERE ${workerDocuments.workerId}=${workers.id})`;
+        const [
+          workerStatusOccGroups,
+          contractedByCompany,
+          activeWorkersForAlerts,
+          allCompanies,
+          userGroups,
+          downloadGroups,
+          recentDownloads,
+          recentAudits,
+        ] = await Promise.all([
+          db
+            .select({
+              occupationCode: workers.occupationCode,
+              status: workers.status,
+              count: count(),
+            })
+            .from(workers)
+            .where(activeWorkerFilter)
+            .groupBy(workers.occupationCode, workers.status),
 
-        db
-          .select({
-            contractedCompanyId: workers.contractedCompanyId,
-            count: count(),
-          })
-          .from(workers)
-          .where(and(activeWorkerFilter, eq(workers.status, 'CONTRACTED')))
-          .groupBy(workers.contractedCompanyId),
+          db
+            .select({
+              contractedCompanyId: workers.contractedCompanyId,
+              count: count(),
+            })
+            .from(workers)
+            .where(and(activeWorkerFilter, eq(workers.status, 'CONTRACTED')))
+            .groupBy(workers.contractedCompanyId),
 
-        db
-          .select({
-            id: workers.id,
-            workerCode: workers.workerCode,
-            fullNameEn: workers.fullNameEn,
-            status: workers.status,
-            occupationCode: workers.occupationCode,
-            passportExpiryDate: workers.passportExpiryDate,
-            facePhotoPath: workers.facePhotoPath,
-            fullBodyPhotoPath: workers.fullBodyPhotoPath,
-            contractedCompanyId: workers.contractedCompanyId,
-          })
-          .from(workers)
-          .where(and(activeWorkerFilter, ne(workers.status, 'CONTRACTED'))),
+          db
+            .select({
+              id: workers.id,
+              workerCode: workers.workerCode,
+              fullNameEn: workers.fullNameEn,
+              status: workers.status,
+              occupationCode: workers.occupationCode,
+              passportExpiryDate: workers.passportExpiryDate,
+              facePhotoPath: workers.facePhotoPath,
+              fullBodyPhotoPath: workers.fullBodyPhotoPath,
+              contractedCompanyId: workers.contractedCompanyId,
+              hasDocuments: sql<number>`NOT (${missingDocument})`.mapWith(Number),
+            })
+            .from(workers)
+            .where(and(activeWorkerFilter, ne(workers.status, 'CONTRACTED'),
+              or(sql`${workers.passportExpiryDate} < ${expiryHorizon}`, missingPhoto, missingDocument)))
+            .orderBy(sql`CASE WHEN ${workers.passportExpiryDate} < ${now} OR ${missingPhoto} THEN 0 ELSE 1 END`, workers.workerCode)
+            .limit(8),
 
-        db
-          .select({
-            id: companies.id,
-            nameEn: companies.nameEn,
-            country: companies.country,
-            isActive: companies.isActive,
-          })
-          .from(companies),
+          db
+            .select({
+              id: companies.id,
+              nameEn: companies.nameEn,
+              country: companies.country,
+              isActive: companies.isActive,
+            })
+            .from(companies),
 
-        db
-          .select({
-            role: users.role,
-            companyId: users.companyId,
-            isActive: users.isActive,
-            count: count(),
-          })
-          .from(users)
-          .groupBy(users.role, users.companyId, users.isActive),
+          db
+            .select({
+              role: users.role,
+              companyId: users.companyId,
+              isActive: users.isActive,
+              count: count(),
+            })
+            .from(users)
+            .groupBy(users.role, users.companyId, users.isActive),
 
-        db
-          .select({
-            workerId: workerDocuments.workerId,
-            count: count(),
-          })
-          .from(workerDocuments)
-          .groupBy(workerDocuments.workerId),
+          db
+            .select({
+              companyId: cvDownloadLogs.companyId,
+              language: cvDownloadLogs.language,
+              count: count(),
+            })
+            .from(cvDownloadLogs)
+            .groupBy(cvDownloadLogs.companyId, cvDownloadLogs.language),
 
-        db
-          .select({
-            companyId: cvDownloadLogs.companyId,
-            language: cvDownloadLogs.language,
-            count: count(),
-          })
-          .from(cvDownloadLogs)
-          .groupBy(cvDownloadLogs.companyId, cvDownloadLogs.language),
+          db
+            .select({
+              id: cvDownloadLogs.id,
+              language: cvDownloadLogs.language,
+              format: cvDownloadLogs.format,
+              downloadedAt: cvDownloadLogs.downloadedAt,
+              workerCode: workers.workerCode,
+              workerNameEn: workers.fullNameEn,
+              agentName: users.fullName,
+              companyNameEn: companies.nameEn,
+            })
+            .from(cvDownloadLogs)
+            .innerJoin(workers, eq(cvDownloadLogs.workerId, workers.id))
+            .innerJoin(users, eq(cvDownloadLogs.agentId, users.id))
+            .innerJoin(companies, eq(cvDownloadLogs.companyId, companies.id))
+            .orderBy(desc(cvDownloadLogs.downloadedAt))
+            .limit(8),
 
-        db
-          .select({
-            id: cvDownloadLogs.id,
-            language: cvDownloadLogs.language,
-            format: cvDownloadLogs.format,
-            downloadedAt: cvDownloadLogs.downloadedAt,
-            workerCode: workers.workerCode,
-            workerNameEn: workers.fullNameEn,
-            agentName: users.fullName,
-            companyNameEn: companies.nameEn,
-          })
-          .from(cvDownloadLogs)
-          .innerJoin(workers, eq(cvDownloadLogs.workerId, workers.id))
-          .innerJoin(users, eq(cvDownloadLogs.agentId, users.id))
-          .innerJoin(companies, eq(cvDownloadLogs.companyId, companies.id))
-          .orderBy(desc(cvDownloadLogs.downloadedAt))
-          .limit(8),
+          db
+            .select({
+              id: auditLogs.id,
+              action: auditLogs.action,
+              entityType: auditLogs.entityType,
+              entityId: auditLogs.entityId,
+              createdAt: auditLogs.createdAt,
+              actorName: users.fullName,
+              actorRole: users.role,
+            })
+            .from(auditLogs)
+            .leftJoin(users, eq(auditLogs.actorId, users.id))
+            .orderBy(desc(auditLogs.createdAt))
+            .limit(8),
+        ]);
 
-        db
-          .select({
-            id: auditLogs.id,
-            action: auditLogs.action,
-            entityType: auditLogs.entityType,
-            entityId: auditLogs.entityId,
-            createdAt: auditLogs.createdAt,
-            actorName: users.fullName,
-            actorRole: users.role,
-          })
-          .from(auditLogs)
-          .leftJoin(users, eq(auditLogs.actorId, users.id))
-          .orderBy(desc(auditLogs.createdAt))
-          .limit(8),
-      ]);
-
-      const statusCounts = {
-        total: 0,
-        DRAFT: 0,
-        PUBLISHED: 0,
-        UNPUBLISHED: 0,
-        CONTRACTED: 0,
-        REJECTED: 0,
-      };
-      const occMap = new Map<
-        string,
-        { occupationCode: string; total: number; published: number; contracted: number; draft: number }
-      >();
-
-      for (const row of workerStatusOccGroups) {
-        const cnt = Number(row.count);
-        statusCounts.total += cnt;
-        statusCounts[row.status] += cnt;
-
-        const existing = occMap.get(row.occupationCode || 'UNSPECIFIED') ?? {
-          occupationCode: row.occupationCode || 'UNSPECIFIED',
+        const statusCounts = {
           total: 0,
-          published: 0,
-          contracted: 0,
-          draft: 0,
+          DRAFT: 0,
+          PUBLISHED: 0,
+          UNPUBLISHED: 0,
+          CONTRACTED: 0,
+          REJECTED: 0,
         };
-        existing.total += cnt;
-        if (row.status === 'PUBLISHED') existing.published += cnt;
-        else if (row.status === 'CONTRACTED') existing.contracted += cnt;
-        else if (row.status === 'DRAFT') existing.draft += cnt;
-        occMap.set(row.occupationCode || 'UNSPECIFIED', existing);
-      }
+        const occMap = new Map<
+          string,
+          { occupationCode: string; total: number; published: number; contracted: number; draft: number }
+        >();
 
-      const occupationBreakdown = Array.from(occMap.values()).sort((a, b) => b.total - a.total);
+        for (const row of workerStatusOccGroups) {
+          const cnt = Number(row.count);
+          statusCounts.total += cnt;
+          statusCounts[row.status] += cnt;
 
-      let agentCount = 0;
-      let employeeCount = 0;
-      const activeAgentsByCompany = new Map<string, number>();
-      for (const u of userGroups) {
-        const cnt = Number(u.count);
-        if (u.role === 'COMPANY') {
-          agentCount += cnt;
-          if (u.isActive && u.companyId) {
-            activeAgentsByCompany.set(
-              u.companyId,
-              (activeAgentsByCompany.get(u.companyId) ?? 0) + cnt
-            );
-          }
-        } else if (u.role === 'EMPLOYEE') {
-          employeeCount += cnt;
-        }
-      }
-
-      let totalDownloads = 0;
-      const downloadsByCompany = new Map<string, { en: number; ar: number }>();
-      for (const d of downloadGroups) {
-        const cnt = Number(d.count);
-        totalDownloads += cnt;
-        const curr = downloadsByCompany.get(d.companyId) ?? { en: 0, ar: 0 };
-        if (d.language === 'EN') curr.en += cnt;
-        else if (d.language === 'AR') curr.ar += cnt;
-        downloadsByCompany.set(d.companyId, curr);
-      }
-
-      const contractedMap = new Map<string, number>();
-      for (const row of contractedByCompany) {
-        if (row.contractedCompanyId) {
-          contractedMap.set(row.contractedCompanyId, Number(row.count));
-        }
-      }
-
-      const companyEngagement = allCompanies
-        .map((c) => {
-          const dl = downloadsByCompany.get(c.id) ?? { en: 0, ar: 0 };
-          return {
-            id: c.id,
-            nameEn: c.nameEn,
-            country: c.country,
-            isActive: c.isActive,
-            agentCount: activeAgentsByCompany.get(c.id) ?? 0,
-            enExports: dl.en,
-            arExports: dl.ar,
-            totalExports: dl.en + dl.ar,
-            contractedCount: contractedMap.get(c.id) ?? 0,
+          const existing = occMap.get(row.occupationCode || 'UNSPECIFIED') ?? {
+            occupationCode: row.occupationCode || 'UNSPECIFIED',
+            total: 0,
+            published: 0,
+            contracted: 0,
+            draft: 0,
           };
-        })
-        .sort((a, b) => b.totalExports - a.totalExports || b.contractedCount - a.contractedCount);
+          existing.total += cnt;
+          if (row.status === 'PUBLISHED') existing.published += cnt;
+          else if (row.status === 'CONTRACTED') existing.contracted += cnt;
+          else if (row.status === 'DRAFT') existing.draft += cnt;
+          occMap.set(row.occupationCode || 'UNSPECIFIED', existing);
+        }
 
-      const docCountByWorker = new Map(docCounts.map((d) => [d.workerId, Number(d.count)]));
-      const alerts = buildWorkerAlerts(activeWorkersForAlerts, docCountByWorker).slice(0, 8);
+        const occupationBreakdown = Array.from(occMap.values()).sort((a, b) => b.total - a.total);
 
-      res.json({
-        statusCounts,
-        companyCount: allCompanies.length,
-        agentCount,
-        employeeCount,
-        totalDownloads,
-        recentDownloads,
-        recentAudits,
-        alerts,
-        occupationBreakdown,
-        companyEngagement,
+        let agentCount = 0;
+        let employeeCount = 0;
+        const activeAgentsByCompany = new Map<string, number>();
+        for (const u of userGroups) {
+          const cnt = Number(u.count);
+          if (u.role === 'COMPANY') {
+            agentCount += cnt;
+            if (u.isActive && u.companyId) {
+              activeAgentsByCompany.set(
+                u.companyId,
+                (activeAgentsByCompany.get(u.companyId) ?? 0) + cnt
+              );
+            }
+          } else if (u.role === 'EMPLOYEE') {
+            employeeCount += cnt;
+          }
+        }
+
+        let totalDownloads = 0;
+        const downloadsByCompany = new Map<string, { en: number; ar: number }>();
+        for (const d of downloadGroups) {
+          const cnt = Number(d.count);
+          totalDownloads += cnt;
+          const curr = downloadsByCompany.get(d.companyId) ?? { en: 0, ar: 0 };
+          if (d.language === 'EN') curr.en += cnt;
+          else if (d.language === 'AR') curr.ar += cnt;
+          downloadsByCompany.set(d.companyId, curr);
+        }
+
+        const contractedMap = new Map<string, number>();
+        for (const row of contractedByCompany) {
+          if (row.contractedCompanyId) {
+            contractedMap.set(row.contractedCompanyId, Number(row.count));
+          }
+        }
+
+        const companyEngagement = allCompanies
+          .map((c) => {
+            const dl = downloadsByCompany.get(c.id) ?? { en: 0, ar: 0 };
+            return {
+              id: c.id,
+              nameEn: c.nameEn,
+              country: c.country,
+              isActive: c.isActive,
+              agentCount: activeAgentsByCompany.get(c.id) ?? 0,
+              enExports: dl.en,
+              arExports: dl.ar,
+              totalExports: dl.en + dl.ar,
+              contractedCount: contractedMap.get(c.id) ?? 0,
+            };
+          })
+          .sort((a, b) => b.totalExports - a.totalExports || b.contractedCount - a.contractedCount);
+
+        const docCountByWorker = new Map(activeWorkersForAlerts.map(worker => [worker.id, worker.hasDocuments]));
+        const alerts = buildWorkerAlerts(activeWorkersForAlerts, docCountByWorker, now).slice(0, 8);
+
+        return {
+          statusCounts,
+          companyCount: allCompanies.length,
+          agentCount,
+          employeeCount,
+          totalDownloads,
+          recentDownloads,
+          recentAudits,
+          alerts,
+          occupationBreakdown,
+          companyEngagement,
+        };
       });
+      res.json(payload);
     } catch (err) {
       console.error('Admin overview failed:', err);
       res.status(500).json({ error: 'Failed to load admin metrics' });
@@ -1270,12 +1280,13 @@ function createApp() {
           role: users.role,
           isActive: users.isActive,
           createdAt: users.createdAt,
+          permissions: users.permissions,
         })
         .from(users)
         .where(eq(users.role, 'EMPLOYEE'))
         .orderBy(desc(users.createdAt));
 
-      res.json(rows);
+      res.json(rows.map(row => ({ ...row, permissions: resolveEmployeePermissions(row.permissions) })));
     } catch (err) {
       console.error('Fetch employees error:', err);
       res.status(500).json({ error: 'Failed to load employees' });
@@ -1309,6 +1320,7 @@ function createApp() {
         email: normalizedEmail,
         passwordHash,
         role: 'EMPLOYEE',
+        permissions: parsed.data.permissions === undefined ? null : resolveEmployeePermissions(parsed.data.permissions),
         companyId: null,
         isActive: true,
         tokenVersion: 0,
@@ -1325,12 +1337,32 @@ function createApp() {
         fullName: created.fullName,
         email: created.email,
         role: created.role,
+        permissions: resolveEmployeePermissions(created.permissions),
         isActive: created.isActive,
         createdAt: created.createdAt,
       });
     } catch (err) {
       console.error('Create employee error:', err);
       res.status(500).json({ error: 'Failed to create employee account' });
+    }
+  });
+
+  const updateEmployeePermissionsSchema = z.strictObject({ permissions: employeePermissionArraySchema });
+  app.put('/api/admin/employees/:id/permissions', requireAuth, requireRole('ADMIN'), async (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const parsed = updateEmployeePermissionsSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'Invalid permissions payload' }); return; }
+    const permissions = resolveEmployeePermissions(parsed.data.permissions);
+    try {
+      const [result] = await db.update(users).set({ permissions, updatedAt: new Date() })
+        .where(and(eq(users.id, id), eq(users.role, 'EMPLOYEE')));
+      if (result.affectedRows === 0) { res.status(404).json({ error: 'Employee account not found' }); return; }
+      invalidateUserAuthCache(id);
+      queueAudit(req.currentUser!.id, 'EMPLOYEE_PERMISSIONS_UPDATED', 'User', id, { permissions });
+      res.json({ id, permissions });
+    } catch (error) {
+      console.error('Update employee permissions error:', error);
+      res.status(500).json({ error: 'Failed to update employee permissions' });
     }
   });
 
@@ -1880,13 +1912,13 @@ function createApp() {
     requireRole('ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
-        const scope = req.query.scope === 'mine' ? 'mine' : 'all';
+        const owner = employeeWorkerOwner(req.currentUser);
+        const scope = owner || req.query.scope === 'mine' ? 'mine' : 'all';
         const userId = req.currentUser!.id;
         const scopeWhere = scope === 'mine' ? eq(workers.registeredById, userId) : undefined;
 
         const [
           scopedWorkerRows,
-          docCounts,
           allDraftRows,
           recentAuditRows,
           lastLoginRows,
@@ -1917,23 +1949,16 @@ function createApp() {
               fullBodyPhotoPath: workers.fullBodyPhotoPath,
               registeredById: workers.registeredById,
               updatedAt: workers.updatedAt,
+              documentCount: sql<number>`(SELECT COUNT(*) FROM ${workerDocuments} WHERE ${workerDocuments.workerId}=${workers.id})`.mapWith(Number),
             })
             .from(workers)
             .where(and(activeWorkerFilter, scopeWhere))
             .orderBy(desc(workers.updatedAt)),
 
           db
-            .select({
-              workerId: workerDocuments.workerId,
-              count: count(),
-            })
-            .from(workerDocuments)
-            .groupBy(workerDocuments.workerId),
-
-          db
             .select({ count: count() })
             .from(workers)
-            .where(and(activeWorkerFilter, eq(workers.status, 'DRAFT'))),
+            .where(and(activeWorkerFilter, eq(workers.status, 'DRAFT'), owner ? scopeWhere : undefined)),
 
           db
             .select({
@@ -1972,7 +1997,6 @@ function createApp() {
             .limit(2),
         ]);
 
-        const docCountMap = new Map(docCounts.map((d) => [d.workerId, Number(d.count)]));
         const counts = {
           total: 0,
           DRAFT: 0,
@@ -1992,10 +2016,7 @@ function createApp() {
             counts.recentlyUpdated7d += 1;
           }
 
-          return {
-            ...w,
-            documentCount: docCountMap.get(w.id) ?? 0,
-          };
+          return w;
         });
 
         const completion = computeFleetCompletionSummary(enrichedForCompletion);
@@ -2049,11 +2070,33 @@ function createApp() {
   app.get(
     '/api/employee/documents',
     requireAuth,
-    requireRole('ADMIN', 'EMPLOYEE'),
-    async (req, res) => {
+    requireStaffPermission('documents.manage'),
+    async (req: AuthRequest, res) => {
       try {
         const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
-        const [docRows, workerRows] = await Promise.all([
+        const workerSearch = search ? sql`(
+          LOCATE(${search},LOWER(${workers.fullNameEn}))>0 OR LOCATE(${search},LOWER(${workers.workerCode}))>0
+          OR LOCATE(${search},LOWER(COALESCE(${workers.passportNumber},'')))>0
+        )` : undefined;
+        const missingDocs = sql`NOT EXISTS (SELECT 1 FROM ${workerDocuments} WHERE ${workerDocuments.workerId}=${workers.id})`;
+        const expiringPassport = lte(workers.passportExpiryDate, new Date(Date.now() + 180 * 86400000));
+        const owner = employeeWorkerOwner(req.currentUser);
+        const ownerWhere = owner ? eq(workers.registeredById, owner) : undefined;
+        const activeCompliance = and(activeWorkerFilter, ne(workers.status, 'CONTRACTED'), ownerWhere);
+        const complianceWorkers = () => db
+          .select({
+              id: workers.id,
+              workerCode: workers.workerCode,
+              fullNameEn: workers.fullNameEn,
+              fullNameAr: workers.fullNameAr,
+              status: workers.status,
+              passportNumber: workers.passportNumber,
+              passportExpiryDate: workers.passportExpiryDate,
+              facePhotoPath: workers.facePhotoPath,
+              occupationCode: workers.occupationCode,
+              updatedAt: workers.updatedAt,
+            }).from(workers);
+        const [documents, missingDocWorkers, expiringPassportWorkers, workersCatalog, [counts], [files]] = await Promise.all([
           db
             .select({
               id: workerDocuments.id,
@@ -2071,88 +2114,23 @@ function createApp() {
             })
             .from(workerDocuments)
             .innerJoin(workers, eq(workerDocuments.workerId, workers.id))
+            .where(and(ownerWhere, search ? sql`(
+              LOCATE(${search},LOWER(${workers.fullNameEn}))>0 OR LOCATE(${search},LOWER(${workers.workerCode}))>0
+              OR LOCATE(${search},LOWER(${workerDocuments.fileName}))>0 OR LOCATE(${search},LOWER(${workerDocuments.docType}))>0
+            )` : undefined))
             .orderBy(desc(workerDocuments.createdAt)),
-
-          db
-            .select({
-              id: workers.id,
-              workerCode: workers.workerCode,
-              fullNameEn: workers.fullNameEn,
-              fullNameAr: workers.fullNameAr,
-              status: workers.status,
-              passportNumber: workers.passportNumber,
-              passportExpiryDate: workers.passportExpiryDate,
-              facePhotoPath: workers.facePhotoPath,
-              occupationCode: workers.occupationCode,
-              updatedAt: workers.updatedAt,
-            })
-            .from(workers)
-            .where(activeWorkerFilter)
-            .orderBy(desc(workers.updatedAt)),
+          complianceWorkers().where(and(activeCompliance, missingDocs, workerSearch)).orderBy(desc(workers.updatedAt)),
+          complianceWorkers().where(and(activeCompliance, expiringPassport, workerSearch)).orderBy(desc(workers.updatedAt)),
+          db.select({ id: workers.id, workerCode: workers.workerCode, fullNameEn: workers.fullNameEn, status: workers.status })
+            .from(workers).where(and(activeWorkerFilter, ownerWhere)).orderBy(desc(workers.updatedAt)),
+          db.select({
+            missingDocsCount: sql<number>`COALESCE(SUM(CASE WHEN ${missingDocs} THEN 1 ELSE 0 END),0)`.mapWith(Number),
+            expiringPassportsCount: sql<number>`COALESCE(SUM(CASE WHEN ${expiringPassport} THEN 1 ELSE 0 END),0)`.mapWith(Number),
+          }).from(workers).where(activeCompliance),
+          db.select({ totalFiles: count() }).from(workerDocuments).innerJoin(workers, eq(workerDocuments.workerId, workers.id)).where(ownerWhere),
         ]);
 
-        const docCountByWorker = new Map<string, number>();
-        for (const d of docRows) {
-          docCountByWorker.set(d.workerId, (docCountByWorker.get(d.workerId) ?? 0) + 1);
-        }
-
-        const in180Days = Date.now() + 180 * 24 * 60 * 60 * 1000;
-        const missingDocWorkers = workerRows
-          .filter((w) => w.status !== 'CONTRACTED' && (docCountByWorker.get(w.id) ?? 0) === 0)
-          .filter((w) =>
-            search
-              ? w.fullNameEn.toLowerCase().includes(search) ||
-                w.workerCode.toLowerCase().includes(search) ||
-                (w.passportNumber || '').toLowerCase().includes(search)
-              : true
-          );
-
-        const expiringPassportWorkers = workerRows
-          .filter((w) => {
-            if (w.status === 'CONTRACTED' || !w.passportExpiryDate) return false;
-            const exp = new Date(w.passportExpiryDate).getTime();
-            return !Number.isNaN(exp) && exp <= in180Days;
-          })
-          .filter((w) =>
-            search
-              ? w.fullNameEn.toLowerCase().includes(search) ||
-                w.workerCode.toLowerCase().includes(search) ||
-                (w.passportNumber || '').toLowerCase().includes(search)
-              : true
-          );
-
-        const documents = search
-          ? docRows.filter(
-              (d) =>
-                d.workerNameEn.toLowerCase().includes(search) ||
-                d.workerCode.toLowerCase().includes(search) ||
-                d.fileName.toLowerCase().includes(search) ||
-                d.docType.toLowerCase().includes(search)
-            )
-          : docRows;
-
-        res.json({
-          summary: {
-            totalFiles: docRows.length,
-            missingDocsCount: workerRows.filter(
-              (w) => w.status !== 'CONTRACTED' && (docCountByWorker.get(w.id) ?? 0) === 0
-            ).length,
-            expiringPassportsCount: workerRows.filter((w) => {
-              if (w.status === 'CONTRACTED' || !w.passportExpiryDate) return false;
-              const exp = new Date(w.passportExpiryDate).getTime();
-              return !Number.isNaN(exp) && exp <= in180Days;
-            }).length,
-          },
-          documents,
-          missingDocWorkers,
-          expiringPassportWorkers,
-          workersCatalog: workerRows.map((w) => ({
-            id: w.id,
-            workerCode: w.workerCode,
-            fullNameEn: w.fullNameEn,
-            status: w.status,
-          })),
-        });
+        res.json({ summary: { ...counts, ...files }, documents, missingDocWorkers, expiringPassportWorkers, workersCatalog });
       } catch (err) {
         console.error('Employee documents list error:', err);
         res.status(500).json({ error: 'Failed to load compliance documents vault' });
@@ -2166,7 +2144,7 @@ function createApp() {
     requireRole('ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
-        const scope = req.query.scope === 'all' ? 'all' : 'mine';
+        const scope = !employeeWorkerOwner(req.currentUser) && req.query.scope === 'all' ? 'all' : 'mine';
         const actionFilter = typeof req.query.action === 'string' ? req.query.action.trim() : '';
 
         const conditions = [];
@@ -2205,7 +2183,7 @@ function createApp() {
   app.post(
     '/api/workers/translate-preview',
     requireAuth,
-    requireRole('ADMIN', 'EMPLOYEE'),
+    requireStaffPermission('workers.edit'),
     async (req, res) => {
       try {
         const fullNameEn = String(req.body?.fullNameEn ?? '');
@@ -2228,7 +2206,7 @@ function createApp() {
     try {
       const status = workerStatusSchema.safeParse(req.query.status);
       const occupation = typeof req.query.occupation === 'string' ? req.query.occupation : '';
-      const scope = req.query.scope === 'mine' ? 'mine' : 'all';
+      const scope = employeeWorkerOwner(req.currentUser) || req.query.scope === 'mine' ? 'mine' : 'all';
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
       const stage = typeof req.query.lifecycle === 'string' ? req.query.lifecycle : '';
@@ -2237,7 +2215,7 @@ function createApp() {
       if ((stage && !LIFECYCLE_STATUSES.includes(stage as any)) || !['updated', 'contact', 'deadline'].includes(sort) || !['asc', 'desc'].includes(direction)) {
         res.status(400).json({ error: 'Invalid worker lifecycle filters or sorting.' }); return;
       }
-      await completeExpiredWorkerContracts();
+      await checkWorkerContractClock();
       const conditions = [activeWorkerFilter];
       if (scope === 'mine') {
         conditions.push(eq(workers.registeredById, req.currentUser!.id));
@@ -2326,7 +2304,7 @@ function createApp() {
     }
   });
 
-  app.get('/api/workers/:id', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), async (req, res) => {
+  app.get('/api/workers/:id', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), async (req: AuthRequest, res) => {
     try {
       const id = String(req.params.id);
       const [workerRows, documents] = await Promise.all([
@@ -2340,11 +2318,11 @@ function createApp() {
           .where(eq(workers.id, id))
           .limit(1),
 
-        db
+        hasEmployeePermission(req.currentUser, 'documents.manage') ? db
           .select()
           .from(workerDocuments)
           .where(eq(workerDocuments.workerId, id))
-          .orderBy(desc(workerDocuments.createdAt)),
+          .orderBy(desc(workerDocuments.createdAt)) : [],
       ]);
 
       if (workerRows.length === 0) {
@@ -2363,7 +2341,7 @@ function createApp() {
     }
   });
 
-  app.post('/api/workers', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), (req, res, next) => {
+  app.post('/api/workers', requireAuth, requireStaffPermission('workers.edit'), (req, res, next) => {
     workerRegistrationUpload(req, res, error => {
       if (!error) {
         next();
@@ -2390,7 +2368,7 @@ function createApp() {
     }
     const id = `wkr_${registrationId ?? crypto.randomUUID().slice(0, 10)}`;
     const actorId = req.currentUser!.id;
-    const savedFiles: { bucket: PrivateFileBucket; filePath: string }[] = [];
+    const savedFiles: WorkerSaveFile[] = [];
     const findOwnRegistration = async () => {
       const [worker] = await db.select().from(workers)
         .where(and(eq(workers.id, id), eq(workers.registeredById, actorId))).limit(1);
@@ -2420,60 +2398,40 @@ function createApp() {
         }
       }
 
+      const passportNorm = data.passportNumber?.toUpperCase() || null;
       const passport = sharp(passportImage.buffer, { limitInputPixels: 25_000_000 });
-      const passportBuffer = await (async () => {
-        const metadata = await passport.metadata();
-        if (!metadata.format || !['jpeg', 'png', 'webp'].includes(metadata.format) || (metadata.pages ?? 1) > 1) return null;
-        return passport.rotate().webp({ quality: 92 }).toBuffer();
-      })().catch(() => null);
-      if (!passportBuffer) {
+      const [metadata, existingPassport] = await Promise.all([
+        passport.metadata().catch(() => null),
+        db.select({ id: workers.id }).from(workers).where(eq(workers.passportNumber, passportNorm || '')).limit(1),
+      ]);
+      if (!metadata?.format || !['jpeg', 'png', 'webp'].includes(metadata.format) || (metadata.pages ?? 1) > 1) {
         res.status(400).json({ error: 'Choose a valid JPG, PNG, or WebP image of the passport information page.' });
         return;
       }
-
-      const passportNorm = data.passportNumber?.toUpperCase() || null;
-      const existingPassport = await db
-        .select({ id: workers.id })
-        .from(workers)
-        .where(eq(workers.passportNumber, passportNorm || ''))
-        .limit(1);
       if (existingPassport.length > 0) {
         res.status(409).json({ error: `Passport number ${passportNorm} is already registered` });
         return;
       }
 
-      const needsArabicAutoFill =
-        !data.fullNameAr?.trim() ||
-        Boolean(data.placeOfBirthEn?.trim() && !data.placeOfBirthAr?.trim()) ||
-        Boolean(data.notesEn?.trim() && !data.notesAr?.trim());
-
-      const [autoAr, workerCode] = await Promise.all([
-        needsArabicAutoFill
-          ? translateWorkerFieldsToArabic({
-              fullNameEn: data.fullNameEn,
-              placeOfBirthEn: data.placeOfBirthEn,
-              notesEn: data.notesEn,
-            })
-          : Promise.resolve({
-              fullNameAr: data.fullNameAr?.trim() || '',
-              placeOfBirthAr: data.placeOfBirthAr?.trim() || '',
-              notesAr: data.notesAr?.trim() || '',
-            }),
-        generateNextWorkerCode(),
-      ]);
-
+      const autoAr = localWorkerArabic(data);
       const passportName = path.parse(passportImage.originalname).name.slice(0, 240) || 'passport';
-      const savedPassport = savePrivateDocumentFile(passportBuffer, passportName + '.webp');
-      savedFiles.push({ bucket: 'docs', filePath: savedPassport.filePath });
-      const savePhoto = async (file: Express.Multer.File | undefined, bucket: 'face' | 'full') => {
-        if (!file) return null;
-        const filePath = await saveOptimizedPhoto(file.buffer, bucket, id);
-        savedFiles.push({ bucket, filePath });
-        return filePath;
+      const savePassport = async () => {
+        const buffer = await passport.rotate().resize(2000, 2000, { fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 88 }).toBuffer().catch(() => {
+            throw new LifecycleError('Choose a valid JPG, PNG, or WebP image of the passport information page.', 400);
+          });
+        const saved = await savePrivateDocumentFile(buffer, passportName + '.webp');
+        savedFiles.push({ bucket: 'docs', filePath: saved.filePath });
+        return saved;
       };
-      const facePhotoPath = await savePhoto(files?.facePhoto?.[0], 'face');
-      const fullBodyPhotoPath = await savePhoto(files?.fullBodyPhoto?.[0], 'full');
-
+      const [passportResult, code, photos] = await Promise.allSettled([
+        savePassport(), generateNextWorkerCode(), saveWorkerProfilePhotos(files, id, savedFiles),
+      ]);
+      if (passportResult.status === 'rejected') throw passportResult.reason;
+      if (code.status === 'rejected') throw code.reason;
+      if (photos.status === 'rejected') throw photos.reason;
+      const savedPassport = passportResult.value;
+      const workerCode = code.value;
       const worker: typeof workers.$inferInsert = {
         id,
         workerCode,
@@ -2508,14 +2466,15 @@ function createApp() {
         skillsMatrix: data.skillsMatrix,
         notesEn: data.notesEn || null,
         notesAr: data.notesAr?.trim() || autoAr.notesAr || null,
-        facePhotoPath,
-        fullBodyPhotoPath,
+        facePhotoPath: photos.value.facePhotoPath ?? null,
+        fullBodyPhotoPath: photos.value.fullBodyPhotoPath ?? null,
         registeredById: actorId,
         updatedById: actorId,
       };
 
       const created = await db.transaction(async tx => {
         await tx.insert(workers).values(worker);
+        await tx.insert(workerOperations).values({ workerId: id, updatedAt: new Date() });
         await tx.insert(workerDocuments).values({
           id: `doc_${crypto.randomUUID().slice(0, 10)}`,
           workerId: id,
@@ -2537,10 +2496,7 @@ function createApp() {
 
       res.status(201).json(created);
     } catch (err) {
-      await Promise.all(savedFiles.map(async ({ bucket, filePath }) => {
-        const storedPath = resolvePrivateFilePath(bucket, path.basename(filePath));
-        if (storedPath) await fs.promises.unlink(storedPath).catch(() => {});
-      }));
+      await removeWorkerSaveFiles(savedFiles);
       if (registrationId) {
         const existing = await findOwnRegistration().catch(() => undefined);
         if (existing) {
@@ -2548,21 +2504,39 @@ function createApp() {
           return;
         }
       }
+      if (err instanceof LifecycleError) { res.status(err.statusCode).json({ error: err.message }); return; }
       console.error('Create worker error:', err);
       res.status(500).json({ error: 'Failed to register worker' });
     }
   });
 
-  app.put('/api/workers/:id', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), async (req: AuthRequest, res) => {
+  app.put('/api/workers/:id', requireAuth, requireStaffPermission('workers.edit'), (req, res, next) => {
+    if (!req.is('multipart/form-data')) { next(); return; }
+    upload.fields([{ name: 'facePhoto', maxCount: 1 }, { name: 'fullBodyPhoto', maxCount: 1 }])(req, res, error => {
+      if (error) res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: 'Could not upload the worker photos.' });
+      else next();
+    });
+  }, async (req: AuthRequest, res) => {
+    const savedFiles: WorkerSaveFile[] = [];
     try {
       const id = String(req.params.id);
-      const [existing] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
+      const actorId = req.currentUser!.id;
+      const [existing] = await db.select({
+        fullNameEn: workers.fullNameEn, fullNameAr: workers.fullNameAr, passportNumber: workers.passportNumber,
+        status: workers.status, archived: workerOperations.archived,
+      }).from(workers).leftJoin(workerOperations, eq(workerOperations.workerId, workers.id)).where(eq(workers.id, id)).limit(1);
       if (!existing) {
         res.status(404).json({ error: 'Worker not found' });
         return;
       }
+      if (existing.archived) throw new LifecycleError('Archived workers are read-only.');
 
-      const parsed = workerInputSchema.safeParse(req.body);
+      let profile = req.body;
+      if (req.is('multipart/form-data')) {
+        try { profile = JSON.parse(req.body.profile); }
+        catch { res.status(400).json({ error: 'Invalid worker details.' }); return; }
+      }
+      const parsed = workerInputSchema.safeParse({ ...profile, status: existing.status });
       if (!parsed.success) {
         res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid worker payload' });
         return;
@@ -2593,11 +2567,7 @@ function createApp() {
         (data.fullNameEn !== existing.fullNameEn && fullNameAr === (existing.fullNameAr ?? '').trim());
 
       if (needsAutoTranslate) {
-        const autoAr = await translateWorkerFieldsToArabic({
-          fullNameEn: data.fullNameEn,
-          placeOfBirthEn: data.placeOfBirthEn,
-          notesEn: data.notesEn,
-        });
+        const autoAr = localWorkerArabic(data);
         if (!fullNameAr || (data.fullNameEn !== existing.fullNameEn && fullNameAr === (existing.fullNameAr ?? '').trim())) {
           fullNameAr = autoAr.fullNameAr;
         }
@@ -2605,9 +2575,13 @@ function createApp() {
         if (!notesAr) notesAr = autoAr.notesAr;
       }
 
-      await db
-        .update(workers)
-        .set({
+      const photos = await saveWorkerProfilePhotos(req.files as Record<string, Express.Multer.File[]> | undefined, id, savedFiles);
+      const updated = await workerTransaction(async conn => {
+        const { worker, operations } = await initializeWorker(conn, id);
+        if (operations.archived) throw new LifecycleError('Archived workers are read-only.');
+        const workerDb = drizzle(conn, { mode: 'default' });
+        await workerDb.update(workers).set({
+          ...photos,
           fullNameEn: data.fullNameEn,
           fullNameAr: fullNameAr || null,
           dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
@@ -2638,20 +2612,43 @@ function createApp() {
           skillsMatrix: data.skillsMatrix,
           notesEn: data.notesEn || null,
           notesAr: notesAr || null,
-          updatedById: req.currentUser!.id,
+          updatedById: actorId,
           updatedAt: new Date(),
-        })
-        .where(eq(workers.id, id));
-
-      const [updated] = await db.select().from(workers).where(eq(workers.id, id)).limit(1);
-
-      queueAudit(req.currentUser!.id, 'WORKER_UPDATED', 'Worker', id, {
+        }).where(eq(workers.id, id));
+        const [record] = await workerDb.select().from(workers).where(eq(workers.id, id)).limit(1);
+        const profile = workerProfile(record);
+        let publishedSnapshot: string | null = null;
+        if (operations.published && !operations.current_placement_id && !workerCoreMissing(profile).length) {
+          const previous = decode(operations.approved_profile);
+          const revision = await currentVideoRevision(id);
+          const publishedProfile = { ...profile, status: 'PUBLISHED' };
+          const refreshed = !revision || (previous?.videoRevision === revision && previous.videoSnapshot)
+            ? { ...publishedProfile, videoRevision: revision, videoSnapshot: revision ? previous.videoSnapshot : null }
+            : await snapshotVideo(publishedProfile, id);
+          publishedSnapshot = JSON.stringify(refreshed);
+        }
+        await conn.query(
+          'UPDATE worker_operations SET version=version+1,updated_at=UTC_TIMESTAMP(3),approved_profile=COALESCE(?,approved_profile) WHERE worker_id=?',
+          [publishedSnapshot, id],
+        );
+        await recordWorkerEvent(conn, id, actorId, 'WORKER_CHANGE_STARTED', {
+          method: req.method, path: '/', reason: req.body?.reason || null, before: workerProfile(worker),
+        });
+        return record;
+      });
+      savedFiles.length = 0;
+      queueAudit(actorId, 'WORKER_UPDATED', 'Worker', id, {
         workerCode: updated.workerCode,
         status: updated.status,
       });
 
       res.json(updated);
     } catch (err) {
+      await removeWorkerSaveFiles(savedFiles);
+      if (err instanceof LifecycleError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
       console.error('Update worker error:', err);
       res.status(500).json({ error: 'Failed to update worker' });
     }
@@ -2660,7 +2657,7 @@ function createApp() {
   app.post(
     '/api/workers/:id/photos',
     requireAuth,
-    requireRole('ADMIN', 'EMPLOYEE'),
+    requireStaffPermission('workers.edit'),
     upload.fields([
       { name: 'facePhoto', maxCount: 1 },
       { name: 'fullBodyPhoto', maxCount: 1 },
@@ -2705,7 +2702,7 @@ function createApp() {
     }
   );
 
-  app.put('/api/worker-workspace/:id/passport-scan', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), upload.single('file'),
+  app.put('/api/worker-workspace/:id/passport-scan', requireAuth, requireStaffPermission('documents.manage'), requireWorkerAccess(), upload.single('file'),
     async (req: AuthRequest, res) => {
       const file = req.file;
       if (!file || !isSupportedDocument(file)) {
@@ -2719,7 +2716,7 @@ function createApp() {
         await workerTransaction(async conn => {
           const { operations } = await initializeWorker(conn, workerId);
           if (operations.archived) throw new LifecycleError('Archived workers are read-only.');
-          const saved = savePrivateDocumentFile(file.buffer, file.originalname);
+          const saved = await savePrivateDocumentFile(file.buffer, file.originalname);
           savedPath = saved.filePath;
           const [previous] = await conn.query<RowDataPacket[]>(
             "SELECT * FROM worker_documents WHERE worker_id=? AND doc_type='PASSPORT_SCAN' FOR UPDATE", [workerId],
@@ -2769,7 +2766,7 @@ function createApp() {
   app.post(
     '/api/workers/:id/documents',
     requireAuth,
-    requireRole('ADMIN', 'EMPLOYEE'),
+    requireStaffPermission('documents.manage'),
     upload.single('file'),
     async (req: AuthRequest, res) => {
       try {
@@ -2785,7 +2782,7 @@ function createApp() {
         if(!isSupportedDocument(req.file)){res.status(400).json({error:'Upload a PDF, PNG, JPEG, or WebP document (maximum 12 MB).'});return;}
 
 
-        const saved = savePrivateDocumentFile(req.file.buffer, req.file.originalname);
+        const saved = await savePrivateDocumentFile(req.file.buffer, req.file.originalname);
         const docId = `doc_${crypto.randomUUID().slice(0, 10)}`;
         await db.insert(workerDocuments).values({
           id: docId,
@@ -2819,7 +2816,7 @@ function createApp() {
   app.delete(
     '/api/workers/:id/documents/:docId',
     requireAuth,
-    requireRole('ADMIN', 'EMPLOYEE'),
+    requireStaffPermission('documents.manage'),
     async (req: AuthRequest, res) => {
       try {
         const workerId = String(req.params.id);
@@ -3029,8 +3026,8 @@ function createApp() {
   app.get(
     '/api/candidates',
     requireAuth,
-    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
-    async (req, res) => {
+    requireStaffPermission('cv.export_send'),
+    async (req: AuthRequest, res) => {
       try {
         const searchRaw = String(req.query.search || '').trim();
         const search = searchRaw.toLowerCase();
@@ -3047,8 +3044,10 @@ function createApp() {
         const maxAge = req.query.maxAge ? Number(req.query.maxAge) : null;
         const minExp = req.query.minExp ? Number(req.query.minExp) : null;
 
-        // Strict isolation: PUBLISHED only + push filters to SQL
-        const conditions: ReturnType<typeof eq>[] = [activeWorkerFilter];
+        // The candidate list contains available profiles. Staff can still open a direct CV.
+        const conditions: ReturnType<typeof eq>[] = [activeWorkerFilter, eq(workers.status, 'PUBLISHED')];
+        const owner = employeeWorkerOwner(req.currentUser);
+        if (owner) conditions.push(eq(workers.registeredById, owner));
         if (occupation) conditions.push(eq(workers.occupationCode, occupation));
         if (nationality) conditions.push(like(workers.nationality, '%' + nationality + '%'));
         if (education) conditions.push(eq(workers.educationCode, education));
@@ -3069,9 +3068,7 @@ function createApp() {
 
         const now = new Date();
         if (minAge !== null && !Number.isNaN(minAge) && minAge > 0) {
-          const maxDob = new Date(
-            Date.UTC(now.getUTCFullYear() - minAge, now.getUTCMonth(), now.getUTCDate() + 1)
-          );
+          const maxDob = new Date(Date.UTC(now.getUTCFullYear() - minAge, now.getUTCMonth(), now.getUTCDate() + 1));
           conditions.push(lte(workers.dateOfBirth, maxDob));
         }
         if (maxAge !== null && !Number.isNaN(maxAge) && maxAge > 0) {
@@ -3081,7 +3078,12 @@ function createApp() {
           conditions.push(gte(workers.dateOfBirth, minDob));
         }
 
-        const rows = await db
+        const page = req.query.page === undefined ? null : Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page), 10) || 1));
+        const pageSize = 25;
+        if (page && minAge && minAge > 0) conditions.push(sql`TIMESTAMPDIFF(YEAR,${workers.dateOfBirth},UTC_DATE())>=${minAge}`);
+        if (page && maxAge && maxAge > 0) conditions.push(sql`TIMESTAMPDIFF(YEAR,${workers.dateOfBirth},UTC_DATE())<=${maxAge}`);
+        if (page && skill) conditions.push(sql`JSON_UNQUOTE(JSON_EXTRACT(${workers.skillsMatrix}, ${'$.' + JSON.stringify(skill)}))='YES'`);
+        const list = db
           .select({
             id: workers.id,
             workerCode: workers.workerCode,
@@ -3112,7 +3114,11 @@ function createApp() {
           })
           .from(workers)
           .where(and(...conditions))
-          .orderBy(desc(workers.updatedAt));
+          .orderBy(desc(workers.updatedAt), workers.id);
+        const [rows, counts] = await Promise.all([
+          page ? list.limit(pageSize).offset((page - 1) * pageSize) : list,
+          page ? db.select({ total: count() }).from(workers).where(and(...conditions)) : [],
+        ]);
 
         const enriched = rows
           .map((r) => ({ ...r, age: calculateAge(r.dateOfBirth) }))
@@ -3132,7 +3138,7 @@ function createApp() {
             return true;
           });
 
-        res.json(enriched);
+        res.json(page ? { candidates: enriched, total: Number(counts[0].total), page, pageSize } : enriched);
       } catch (err) {
         console.error('Candidates list error:', err);
         res.status(500).json({ error: 'Failed to load published candidates' });
@@ -3143,7 +3149,8 @@ function createApp() {
   app.get(
     '/api/candidates/:id',
     requireAuth,
-    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
+    requireStaffPermission('cv.export_send'),
+    requireWorkerAccess(),
     async (req: AuthRequest, res) => {
       try {
         const id = String(req.params.id);
@@ -3171,7 +3178,7 @@ function createApp() {
                   company: rows[0]?.company ?? null,
                   template: rows[0]?.template ?? null,
                 })),
-          staffView
+          staffView && hasEmployeePermission(req.currentUser, 'documents.manage')
             ? db.select({ path: workerDocuments.filePath }).from(workerDocuments)
                 .where(and(eq(workerDocuments.workerId, id), eq(workerDocuments.docType, 'PASSPORT_SCAN')))
                 .orderBy(desc(workerDocuments.createdAt), desc(workerDocuments.id))
@@ -3246,6 +3253,8 @@ function createApp() {
     '/api/cv/log',
     requireAuth,
     requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
+    requirePermissionForEmployee('cv.export_send'),
+    requireWorkerAccess(req => req.body?.workerId),
     async (req: AuthRequest, res) => {
       try {
         const parsed = cvLogSchema.safeParse(req.body);
@@ -3306,13 +3315,29 @@ function createApp() {
     res.json(getCentralGatewayStatus());
   });
 
+  app.get('/api/whatsapp/recipients', requireAuth, requireStaffPermission('cv.export_send'), async (req: AuthRequest, res) => {
+    try {
+      const allowedAgentIds = await getWhatsappScopeAgentIds(req.currentUser!);
+      const recipients = await db.select({
+        id: agentCustomers.id, fullName: agentCustomers.fullName, countryCode: agentCustomers.countryCode,
+        phoneNumber: agentCustomers.phoneNumber, whatsappStatus: agentCustomers.whatsappStatus,
+      }).from(agentCustomers).where(inArray(agentCustomers.agentId, allowedAgentIds)).orderBy(desc(agentCustomers.updatedAt));
+      res.json({ gateway: getCentralGatewayStatus(), customers: recipients });
+    } catch (error) {
+      console.error('List WhatsApp recipients error:', error);
+      res.status(500).json({ error: 'Failed to load eligible recipients' });
+    }
+  });
+
   app.get(
     '/api/whatsapp/customers',
     requireAuth,
     requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
+    requirePermissionForEmployee('customers.manage'),
     async (req: AuthRequest, res) => {
       try {
         const allowedAgentIds = await getWhatsappScopeAgentIds(req.currentUser!);
+        const owner = employeeWorkerOwner(req.currentUser);
         const [customers, logs] = await Promise.all([
           db
             .select()
@@ -3338,7 +3363,7 @@ function createApp() {
             })
             .from(cvShareLogs)
             .innerJoin(workers, eq(cvShareLogs.workerId, workers.id))
-            .where(inArray(cvShareLogs.agentId, allowedAgentIds))
+            .where(and(inArray(cvShareLogs.agentId, allowedAgentIds), owner ? eq(workers.registeredById, owner) : undefined))
             .orderBy(desc(cvShareLogs.sentAt)),
         ]);
 
@@ -3367,6 +3392,7 @@ function createApp() {
     '/api/whatsapp/customers',
     requireAuth,
     requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
+    requirePermissionForEmployee('customers.manage'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3417,13 +3443,11 @@ function createApp() {
         let gatewayWarning: string | null = null;
 
         try {
-          const check = await verifyNumberOnCentralWhatsApp(normalizedPhone);
-          if (check.isRegistered) {
-            whatsappStatus = 'VERIFIED';
-            whatsappJid = check.jid;
-          } else {
-            whatsappStatus = 'NOT_REGISTERED';
-            whatsappJid = null;
+          const gateway = getCentralGatewayStatus();
+          if (gateway.provider !== 'cloud' || gateway.canVerifyNumbers) {
+            const check = await verifyNumberOnCentralWhatsApp(normalizedPhone);
+            whatsappStatus = check.isRegistered ? 'VERIFIED' : 'NOT_REGISTERED';
+            whatsappJid = check.isRegistered ? check.jid : null;
           }
         } catch (err) {
           whatsappStatus = 'UNVERIFIED';
@@ -3478,6 +3502,7 @@ function createApp() {
     '/api/whatsapp/customers/:id/verify',
     requireAuth,
     requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
+    requirePermissionForEmployee('customers.manage'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3492,6 +3517,12 @@ function createApp() {
 
         if (!customer) {
           res.status(404).json({ error: 'Customer not found in your directory' });
+          return;
+        }
+
+        const gateway = getCentralGatewayStatus();
+        if (gateway.provider === 'cloud' && !gateway.canVerifyNumbers) {
+          res.status(409).json({ error: 'Meta Cloud API does not provide a recipient number lookup.' });
           return;
         }
 
@@ -3548,6 +3579,7 @@ function createApp() {
     '/api/whatsapp/customers/:id',
     requireAuth,
     requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
+    requirePermissionForEmployee('customers.manage'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3582,6 +3614,8 @@ function createApp() {
     '/api/whatsapp/send-cv',
     requireAuth,
     requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
+    requirePermissionForEmployee('cv.export_send'),
+    requireWorkerAccess(req => req.body?.workerId),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
@@ -3604,6 +3638,14 @@ function createApp() {
         }
 
         const data = parsed.data;
+        if (!gateway.automatedFormats.includes(data.format)) {
+          res.status(400).json({ error: `Automated ${data.format} delivery is unavailable. Use Direct WhatsApp Share for this format.` });
+          return;
+        }
+        if (gateway.provider === 'cloud' && !data.recipientOptInConfirmed) {
+          res.status(400).json({ error: 'Confirm that the selected recipients agreed to receive WhatsApp messages.' });
+          return;
+        }
         const uniqueCustomerIds = Array.from(new Set(data.customerIds));
         const targetCompanyId = isStaffRole(req.currentUser!.role)
           ? data.companyId || null
@@ -3656,27 +3698,42 @@ function createApp() {
           return;
         }
 
-        const unverified = recipients.filter((r) => r.whatsappStatus !== 'VERIFIED');
-        if (unverified.length > 0) {
+        const requiresVerification = gateway.provider === 'gateway';
+        const blockedRecipients = recipients.filter(r => !canReceiveWhatsAppCv(r.whatsappStatus, requiresVerification));
+        if (blockedRecipients.length > 0) {
           res.status(400).json({
-            error: `Only WhatsApp-verified householders can receive CVs. Unverified: ${unverified
-              .map((u) => u.fullName)
-              .join(', ')}`,
+            error: (requiresVerification ? 'Only WhatsApp-verified householders can receive CVs. Unverified: '
+              : 'These saved numbers are marked as unavailable on WhatsApp: ')
+              + blockedRecipients.map(recipient => recipient.fullName).join(', '),
           });
           return;
         }
 
-        const companyName = compRows[0]?.nameEn || 'Partner Agency';
-
-        const signedCaption = buildWhatsAppCvCaption({
-          customCaption: data.caption,
+        const captionContext = {
           agentName: req.currentUser!.fullName,
-          companyName,
+          companyName: compRows[0]?.nameEn || 'Partner Agency',
           workerCode: worker.workerCode,
-          workerName:
-            data.language === 'AR' ? worker.fullNameAr || worker.fullNameEn : worker.fullNameEn,
+          workerName: data.language === 'AR' ? worker.fullNameAr || worker.fullNameEn : worker.fullNameEn,
           language: data.language,
+        };
+        const signedCaption = buildWhatsAppCvCaption({ ...captionContext, customCaption: data.caption });
+        const note = buildWhatsAppCvCaption({
+          ...captionContext,
+          customCaption: data.caption || (data.language === 'AR' ? 'يرجى مراجعة السيرة الذاتية وإفادتنا برأيكم.' : 'Please review the attached CV and let us know what you think.'),
         });
+
+        let send: Awaited<ReturnType<typeof prepareCentralWhatsAppCv>>;
+        try {
+          send = await prepareCentralWhatsAppCv({
+            ...data,
+            caption: signedCaption,
+            worker: `${captionContext.workerName} (${worker.workerCode})`,
+            note,
+          });
+        } catch (error) {
+          res.status(502).json({ error: error instanceof Error ? error.message : 'CV upload failed.' });
+          return;
+        }
 
         const results: Array<{
           customerId: string;
@@ -3702,13 +3759,7 @@ function createApp() {
           const batch = recipients.slice(i, i + CONCURRENCY);
           const batchResults = await Promise.all(
             batch.map(async (recipient) => {
-              const dispatch = await sendCvMediaViaCentralWhatsApp({
-                recipientJidOrPhone: recipient.whatsappJid || recipient.phoneNumber,
-                format: data.format,
-                fileBase64: data.fileBase64,
-                fileName: data.fileName,
-                caption: signedCaption,
-              });
+              const dispatch = await send(recipient);
               const status: 'SENT' | 'FAILED' = dispatch.ok ? 'SENT' : 'FAILED';
               const errorMsg = dispatch.ok ? null : dispatch.errorMsg || 'Dispatch failed';
               const logId = `shlog_${crypto.randomUUID().slice(0, 12)}`;

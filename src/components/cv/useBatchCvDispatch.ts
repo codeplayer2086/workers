@@ -9,10 +9,11 @@ import {
   formatNormalizedPhoneDisplay,
 } from '../../lib/whatsapp-utils';
 import type {
-  AgentCustomerItem,
+  CvRecipient,
   WhatsAppSendResultItem,
   WorkerDetail,
 } from '../../types/portal';
+import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 
 export interface BatchCvWorkerDispatchResult {
   placementId?: string;
@@ -57,6 +58,7 @@ export interface BatchDispatchProgress {
 
 interface UseBatchCvDispatchOptions {
   gatewayConfigured: boolean;
+  cloudDispatch?: boolean;
   agentName: string;
   companyId?: string | null;
   companyName: string;
@@ -74,11 +76,13 @@ const nextPaintFrames = () =>
 
 export function useBatchCvDispatch({
   gatewayConfigured,
+  cloudDispatch = false,
   agentName,
   companyId,
   companyName,
   onCompleted,
 }: UseBatchCvDispatchOptions) {
+  const { t } = useCompanyLocale();
   const [renderTargetWorker, setRenderTargetWorker] = useState<WorkerDetail | null>(null);
   const [renderLanguage, setRenderLanguage] = useState<CvLang>('AR');
   const [sending, setSending] = useState(false);
@@ -200,7 +204,7 @@ export function useBatchCvDispatch({
   const executeDispatch = useCallback(
     async (params: {
       workers: Array<{ id: string; workerCode: string; fullNameEn: string; fullNameAr?: string | null }>;
-      customers: AgentCustomerItem[];
+      customers: CvRecipient[];
       language: CvLang;
       format: 'PDF' | 'PNG';
       customCaption: string;
@@ -220,13 +224,10 @@ export function useBatchCvDispatch({
         return;
       }
       if (customers.length === 0) {
-        setError(
-          gatewayConfigured
-            ? 'Select at least one WhatsApp-verified householder recipient.'
-            : 'Select at least one householder recipient.'
-        );
+        setError('Select at least one householder recipient.');
         return;
       }
+      if (cloudDispatch && !window.confirm(t('Confirm that the selected recipients agreed to receive WhatsApp messages from your agency.'))) return;
 
       revokeObjectUrls();
       setSending(true);
@@ -424,6 +425,7 @@ export function useBatchCvDispatch({
                 language,
                 format,
                 caption: customCaption.trim() || null,
+                ...(cloudDispatch && { recipientOptInConfirmed: true }),
                 fileBase64: payload.base64,
                 fileName: payload.fileName,
               }),
@@ -510,12 +512,14 @@ export function useBatchCvDispatch({
     },
     [
       agentName,
+      cloudDispatch,
       companyId,
       companyName,
       gatewayConfigured,
       getWorkerDetail,
       onCompleted,
       revokeObjectUrls,
+      t,
       waitForOffscreenTarget,
     ]
   );

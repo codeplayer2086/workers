@@ -14,6 +14,7 @@ import { validateSuperAdminConfig } from '../lib/security-utils.ts';
 import { invalidateUserAuthCache } from '../lib/server-auth.ts';
 import { syncSuperAdminAccount } from '../lib/super-admin-sync.ts';
 import { ensureMySqlTablesExist } from './bootstrap.ts';
+import { backfillWorkerOperations } from '../lib/worker-operations-service.ts';
 
 let initPromise: Promise<void> | null = null;
 
@@ -477,6 +478,7 @@ async function runStartupInit(): Promise<void> {
     },
   ]);
 
+  await backfillWorkerOperations();
   await db.insert(workerDocuments).values([
     {
       id: 'doc_001',

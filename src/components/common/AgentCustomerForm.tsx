@@ -17,6 +17,7 @@ export type SavedAgentCustomer = {
 };
 
 type FormProps = {
+  canVerifyNumbers?: boolean;
   onSaved: (result: SavedAgentCustomer) => void;
   onSubmitStart?: () => void;
   onCancel?: () => void;
@@ -25,7 +26,7 @@ type FormProps = {
 
 const fieldClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:opacity-60';
 
-export function AgentCustomerForm({ onSaved, onSubmitStart, onCancel, onBusyChange }: FormProps) {
+export function AgentCustomerForm({ onSaved, onSubmitStart, onCancel, onBusyChange, canVerifyNumbers = true }: FormProps) {
   const { t } = useCompanyLocale();
   const fieldId = useId();
   const [fullName, setFullName] = useState('');
@@ -117,14 +118,14 @@ export function AgentCustomerForm({ onSaved, onSubmitStart, onCancel, onBusyChan
           className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50">{t('Cancel')}</button>}
         <button type="submit" disabled={submitting} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
           <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-          {submitting ? t('Verifying & Saving...') : onCancel ? t('Save Customer') : t('Add & Verify on WhatsApp')}
+          {submitting ? t(canVerifyNumbers ? 'Verifying & Saving...' : 'Saving…') : t(canVerifyNumbers && !onCancel ? 'Add & Verify on WhatsApp' : 'Save Customer')}
         </button>
       </div>
     </form>
   );
 }
 
-export function AddCustomerDialog({ onClose, onSaved }: Pick<FormProps, 'onSaved'> & { onClose: () => void }) {
+export function AddCustomerDialog({ onClose, onSaved, canVerifyNumbers }: Pick<FormProps, 'onSaved' | 'canVerifyNumbers'> & { onClose: () => void }) {
   const { t, isAr } = useCompanyLocale();
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
@@ -145,7 +146,7 @@ export function AddCustomerDialog({ onClose, onSaved }: Pick<FormProps, 'onSaved
       onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
       className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/40 sm:p-6">
       <h2 id={titleId} className="text-lg font-semibold">{t('Add Customer')}</h2>
-      <AgentCustomerForm onSaved={onSaved} onCancel={onClose} onBusyChange={setBusy} />
+      <AgentCustomerForm canVerifyNumbers={canVerifyNumbers} onSaved={onSaved} onCancel={onClose} onBusyChange={setBusy} />
     </dialog>
   );
 }

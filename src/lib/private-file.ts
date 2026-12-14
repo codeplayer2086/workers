@@ -1,7 +1,16 @@
 import { getAuthToken } from './api';
+import { TtlCache } from './ttl-cache';
 
 const dataUrlCache = new Map<string, Promise<string>>();
-const resolvedDataUrlCache = new Map<string, string>();
+const maxImageEntries = 48;
+const resolvedDataUrlCache = new TtlCache<string>({
+  ttlMs: 5 * 60_000, maxEntries: maxImageEntries, leastRecentlyUsed: true,
+});
+
+export function clearPrivateFileCache() {
+  dataUrlCache.clear();
+  resolvedDataUrlCache.clear();
+}
 
 function buildCacheKey(src: string): string {
   return `${getAuthToken() || 'cookie'}::${src}`;
@@ -10,14 +19,19 @@ function buildCacheKey(src: string): string {
 export function getCachedAuthenticatedDataUrl(src: string): string | null {
   if (!src) return null;
   if (src.startsWith('data:')) return src;
+  if (isUncachedFile(src)) return null;
   return resolvedDataUrlCache.get(buildCacheKey(src)) ?? null;
+}
+
+function isUncachedFile(src: string) {
+  return src.startsWith('/api/files/local-agent-portraits/') || src.startsWith('/api/files/docs/');
 }
 
 export async function fetchAuthenticatedDataUrl(src: string): Promise<string> {
   if (!src) return src;
   if (src.startsWith('data:')) return src;
 
-  const noStore = src.startsWith('/api/files/local-agent-portraits/') || src.startsWith('/api/files/docs/');
+  const noStore = isUncachedFile(src);
   const cacheKey = buildCacheKey(src);
   const resolved = noStore ? undefined : resolvedDataUrlCache.get(cacheKey);
   if (resolved) return resolved;
@@ -49,14 +63,15 @@ export async function fetchAuthenticatedDataUrl(src: string): Promise<string> {
       reader.onerror = () => reject(new Error('Failed to read image blob'));
       reader.readAsDataURL(blob);
     });
-    if (!noStore) resolvedDataUrlCache.set(cacheKey, dataUrl);
     return dataUrl;
-  })().catch((err) => {
-    dataUrlCache.delete(cacheKey);
-    throw err;
+  })().then(dataUrl => {
+    if (dataUrl.length <= 512 * 1024 && dataUrlCache.get(cacheKey) === task) resolvedDataUrlCache.set(cacheKey, dataUrl);
+    return dataUrl;
+  }).finally(() => {
+    if (dataUrlCache.get(cacheKey) === task) dataUrlCache.delete(cacheKey);
   });
 
-  if (!noStore) dataUrlCache.set(cacheKey, task);
+  if (!noStore && dataUrlCache.size < maxImageEntries) dataUrlCache.set(cacheKey, task);
   return task;
 }
 

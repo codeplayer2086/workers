@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { db } from '../db/index.ts';
 import { localAgents } from '../db/schema.ts';
 import { resolvePrivateFilePath, saveOptimizedPhoto } from './image-storage.ts';
-import { requireAuth, requireRole } from './server-auth.ts';
+import { requireAuth, requireRole, requireStaffPermission } from './server-auth.ts';
 import { buildXlsxWorkbook } from './xlsx-export.ts';
 
 const PORTRAIT_BUCKET = 'local-agent-portraits';
@@ -74,7 +74,7 @@ async function removePortrait(portrait: string | null | undefined) {
 }
 
 export function installLocalAgentRoutes(app: Express, database = db) {
-  const staff = requireRole('ADMIN', 'EMPLOYEE');
+  const staff = requireStaffPermission('local_agents.manage');
   const noStore: RequestHandler = (_req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
     next();

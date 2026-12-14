@@ -6,22 +6,25 @@ import {
   type WorkerFormPayload,
 } from '../../components/forms/WorkerMultiStepForm';
 import { apiFetch } from '../../lib/api';
+import { createBrowserRequestId } from '../../lib/browser-request-id';
 
 export function WorkerNewPage() {
   const navigate = useNavigate();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const registrationId = useRef<string | null>(null);
+  const inFlight = useRef(false);
 
   const handleSubmit = async (
     payload: WorkerFormPayload,
     photos: { faceFile: File | null; fullBodyFile: File | null; passportImage?: File | null }
   ) => {
-    if (submitting || !photos.passportImage) return;
+    if (inFlight.current || !photos.passportImage) return;
+    inFlight.current = true;
     setSubmitting(true);
     setError(null);
     try {
-      registrationId.current ??= crypto.randomUUID();
+      registrationId.current ??= createBrowserRequestId();
       const body = new FormData();
       body.set('registrationId', registrationId.current);
       body.set('profile', JSON.stringify({
@@ -43,6 +46,7 @@ export function WorkerNewPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create worker');
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };

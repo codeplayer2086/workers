@@ -5,6 +5,8 @@ import { ensureCashFlowTable } from './cash-flow-bootstrap.ts';
 import { pool } from './index.ts';
 import type { RowDataPacket } from 'mysql2';
 import { workers } from './schema.ts';
+import { ensurePerformanceSchema } from './performance-bootstrap.ts';
+import { backfillWorkerOperations } from '../lib/worker-operations-service.ts';
 
 const WORKER_STATUS_COLUMN = `${workers.status.getSQLType()} NOT NULL DEFAULT 'DRAFT'`;
 
@@ -63,6 +65,7 @@ const MYSQL_DDL_STATEMENTS: string[] = [
     company_id VARCHAR(64) NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     is_super_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    permissions JSON NULL,
     token_version INT NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -197,6 +200,30 @@ const MYSQL_DDL_STATEMENTS: string[] = [
 
 export async function ensureMySqlTablesExist(): Promise<void> {
   assertWorkerDatabaseTarget(process.env);
+  const schemaVersion = 2;
+  let currentVersion = 0;
+  try {
+    const [versions] = await pool.query<RowDataPacket[]>('SELECT version FROM portal_schema_versions WHERE component=?', ['portal']);
+    currentVersion = Number(versions[0]?.version ?? 0);
+    if (currentVersion >= schemaVersion) return;
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'ER_NO_SUCH_TABLE') throw error;
+  }
+  if (currentVersion < 1) await ensureInitialSchema();
+  const [permissionColumns] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM users LIKE 'permissions'");
+  if (!permissionColumns.length) {
+    await pool.query('ALTER TABLE users ADD COLUMN permissions JSON NULL AFTER is_super_admin').catch(error => {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+    });
+  }
+  await pool.query('CREATE TABLE IF NOT EXISTS portal_schema_versions (component VARCHAR(32) PRIMARY KEY, version INT NOT NULL) ENGINE=InnoDB');
+  await pool.query(
+    'INSERT INTO portal_schema_versions (component,version) VALUES (?,?) ON DUPLICATE KEY UPDATE version=GREATEST(version,VALUES(version))',
+    ['portal', schemaVersion],
+  );
+}
+
+async function ensureInitialSchema() {
   for (const stmt of MYSQL_DDL_STATEMENTS) {
     await pool.query(stmt);
   }
@@ -291,4 +318,6 @@ export async function ensureMySqlTablesExist(): Promise<void> {
   } catch (err) {
     console.warn('Guarded migration for users.uid failed (continuing startup):', err);
   }
+  await ensurePerformanceSchema(pool);
+  await backfillWorkerOperations();
 }

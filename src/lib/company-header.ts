@@ -27,7 +27,7 @@ export function installCompanyHeader(app: Express) {
         if (!['png', 'jpeg'].includes(metadata.format || '') || (metadata.pages || 1) > 1) {
           res.status(400).json({ error: 'Only still PNG and JPG images are supported' }); return;
         }
-        ensurePrivateStorageDirs();
+        await ensurePrivateStorageDirs();
         const filename = `header_${crypto.randomUUID()}.png`;
         saved = resolvePrivateFilePath('headers', filename)!;
         await image.resize(2000, 400, { fit: 'contain', background: '#ffffff' }).png().toFile(saved);

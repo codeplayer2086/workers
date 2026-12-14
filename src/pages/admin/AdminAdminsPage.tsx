@@ -213,7 +213,7 @@ export function AdminAdminsPage() {
               System Administrators ({admins.length})
             </h2>
 
-            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <div className="hidden items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 md:inline-flex">
               <button
                 type="button"
                 onClick={() => handleViewModeChange('GRID')}
@@ -249,8 +249,9 @@ export function AdminAdminsPage() {
             <div className="p-8 text-center text-sm text-slate-500">
               No administrator accounts found.
             </div>
-          ) : viewMode === 'GRID' ? (
-            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 xl:grid-cols-3">
+          ) : (
+            <>
+            <div className={`grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 md:gap-4 md:p-5 xl:grid-cols-3 ${viewMode === 'LIST' ? 'md:hidden' : ''}`}>
               {admins.map((admin) => (
                 <div
                   key={admin.id}
@@ -260,7 +261,7 @@ export function AdminAdminsPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                          <h3 className="[overflow-wrap:anywhere] font-display text-sm font-bold text-slate-900 md:truncate">
                             {admin.fullName}
                           </h3>
                           {admin.isSuperAdmin && (
@@ -270,10 +271,11 @@ export function AdminAdminsPage() {
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 flex items-center gap-1 truncate font-mono-tabular text-xs text-slate-600">
+                        <p className="mt-1 flex items-center gap-1 [overflow-wrap:anywhere] font-mono-tabular text-xs text-slate-600 md:truncate">
                           <Mail className="h-3 w-3 shrink-0 text-slate-400" />
                           {admin.email}
                         </p>
+                        {!admin.isSuperAdmin && <p className="mt-1 text-xs text-slate-500 md:hidden">Administrator</p>}
                       </div>
                       <span
                         className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
@@ -317,7 +319,7 @@ export function AdminAdminsPage() {
                         disabled={admin.isSuperAdmin}
                         onClick={() => setDeleteConfirmTarget(admin)}
                         aria-label={`Delete ${admin.fullName}`}
-                        className="rounded-md border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
+                        className="min-w-11 rounded-md border border-red-200 bg-red-50 p-1.5 md:min-w-0 text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -326,8 +328,8 @@ export function AdminAdminsPage() {
                 </div>
               ))}
             </div>
-          ) : (
-            <div className="overflow-x-auto">
+            {viewMode === 'LIST' && (
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -396,6 +398,8 @@ export function AdminAdminsPage() {
                 </tbody>
               </table>
             </div>
+            )}
+            </>
           )}
         </div>
       </div>

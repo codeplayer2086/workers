@@ -14,6 +14,7 @@ import {
   decimal,
 } from 'drizzle-orm/mysql-core';
 import { sql, relations } from 'drizzle-orm';
+import type { EmployeePermission } from '../lib/employee-permissions.ts';
 
 export const userRoleEnum = mysqlEnum('role', ['ADMIN', 'EMPLOYEE', 'COMPANY']);
 export const workerStatusEnum = mysqlEnum('status', [
@@ -102,6 +103,7 @@ export const users = mysqlTable(
     credentialsPending: boolean('credentials_pending').notNull().default(false),
     activeCompanyId: varchar('active_company_id', { length: 64 }).generatedAlwaysAs(sql`CASE WHEN role = 'COMPANY' AND is_active = TRUE THEN company_id ELSE NULL END`, { mode: 'stored' }),
     isSuperAdmin: boolean('is_super_admin').notNull().default(false),
+    permissions: json('permissions').$type<EmployeePermission[] | null>(),
     tokenVersion: int('token_version').notNull().default(0),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
@@ -189,7 +191,11 @@ export const workers = mysqlTable(
   },
   (table) => [
     index('workers_status_occ_idx').on(table.status, table.occupationCode),
-    index('workers_passport_idx').on(table.passportNumber),
+    index('workers_updated_idx').on(table.updatedAt),
+    index('workers_status_updated_idx').on(table.status, table.updatedAt),
+    index('workers_status_created_idx').on(table.status, table.createdAt),
+    index('workers_company_idx').on(table.contractedCompanyId),
+    index('workers_registrar_idx').on(table.registeredById),
   ]
 );
 
@@ -230,6 +236,7 @@ export const cvDownloadLogs = mysqlTable(
   (table) => [
     index('cv_logs_company_date_idx').on(table.companyId, table.downloadedAt),
     index('cv_logs_worker_idx').on(table.workerId),
+    index('cv_logs_agent_date_idx').on(table.agentId, table.downloadedAt),
   ]
 );
 
@@ -241,10 +248,16 @@ export const auditLogs = mysqlTable(
     action: varchar('action', { length: 120 }).notNull(),
     entityType: varchar('entity_type', { length: 64 }).notNull(),
     entityId: varchar('entity_id', { length: 64 }),
+    workerId: varchar('worker_id', { length: 64 }),
     metadata: json('metadata').$type<Record<string, unknown>>(),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
-  (table) => [index('audit_logs_created_idx').on(table.createdAt)]
+  (table) => [
+    index('audit_logs_created_idx').on(table.createdAt),
+    index('audit_entity_date_idx').on(table.entityId, table.createdAt),
+    index('audit_actor_date_idx').on(table.actorId, table.createdAt),
+    index('audit_worker_date_idx').on(table.workerId, table.createdAt),
+  ]
 );
 
 export const agentCustomers = mysqlTable(
@@ -376,6 +389,7 @@ export const cashFlowEntries = mysqlTable('cash_flow_entries', {
   amount: decimal('amount', { precision: 14, scale: 2 }).notNull(),
   currency: varchar('currency', { length: 3 }).notNull(),
   transactionDate: date('transaction_date', { mode: 'string' }),
+  usesRecordedDate: boolean('uses_recorded_date').notNull().default(false),
   transactionReference: varchar('transaction_reference', { length: 120 }),
   paymentMethod: mysqlEnum('payment_method', ['CASH', 'BANK', 'OTHER']),
   comment: text('comment'),
@@ -388,6 +402,8 @@ export const cashFlowEntries = mysqlTable('cash_flow_entries', {
   index('cash_flow_placement_idx').on(table.placementId),
   index('cash_flow_worker_idx').on(table.workerId),
   index('cash_flow_company_idx').on(table.companyId),
+  index('cash_flow_active_date_idx').on(table.deletedAt, table.currency, table.transactionDate),
+  index('cash_flow_company_active_idx').on(table.companyId, table.deletedAt, table.currency),
 ]);
 
 // Contract follow-up is independent of recruitment publication status.
@@ -436,12 +452,26 @@ export const workerOperations = mysqlTable('worker_operations', {
   approvedProfile: json('approved_profile'),
   currentPlacementId: varchar('current_placement_id',{length:64}),
   updatedAt: datetime('updated_at',{fsp:3,mode:'date'}).notNull(),
-});
+  approvedFaceKey: varchar('approved_face_key', { length: 64 }).generatedAlwaysAs(sql`SHA2(JSON_UNQUOTE(JSON_EXTRACT(approved_profile, '$.facePhotoPath')), 256)`, { mode: 'stored' }),
+  approvedFullKey: varchar('approved_full_key', { length: 64 }).generatedAlwaysAs(sql`SHA2(JSON_UNQUOTE(JSON_EXTRACT(approved_profile, '$.fullBodyPhotoPath')), 256)`, { mode: 'stored' }),
+}, table => [
+  index('worker_visibility_idx').on(table.archived, table.published),
+  index('worker_current_placement_idx').on(table.currentPlacementId),
+  index('worker_approved_face_idx').on(table.approvedFaceKey, table.archived, table.published, table.currentPlacementId),
+  index('worker_approved_full_idx').on(table.approvedFullKey, table.archived, table.published, table.currentPlacementId),
+]);
 export const workerPlacements = mysqlTable('worker_placements', {
   id: varchar('id',{length:64}).primaryKey(),workerId:varchar('worker_id',{length:64}).notNull(),companyId:varchar('company_id',{length:64}).notNull(),
   profile:json('profile').notNull(),state:json('state').notNull(),placedAt:datetime('placed_at',{fsp:3,mode:'date'}),placedBy:varchar('placed_by',{length:64}),
   endedAt:datetime('ended_at',{fsp:3,mode:'date'}),endReason:text('end_reason'),legacy:boolean('legacy').notNull().default(false),
-},t=>[index('placement_worker').on(t.workerId),index('placement_company').on(t.companyId)]);
+  profileFaceKey: varchar('profile_face_key', { length: 64 }).generatedAlwaysAs(sql`SHA2(JSON_UNQUOTE(JSON_EXTRACT(profile, '$.facePhotoPath')), 256)`, { mode: 'stored' }),
+  profileFullKey: varchar('profile_full_key', { length: 64 }).generatedAlwaysAs(sql`SHA2(JSON_UNQUOTE(JSON_EXTRACT(profile, '$.fullBodyPhotoPath')), 256)`, { mode: 'stored' }),
+},t=>[
+  index('placement_worker').on(t.workerId),index('placement_company').on(t.companyId),
+  index('placement_face_idx').on(t.companyId,t.profileFaceKey),
+  index('placement_full_idx').on(t.companyId,t.profileFullKey),
+  index('placement_company_worker_idx').on(t.companyId,t.workerId,t.placedAt),
+]);
 export const workerApprovals = mysqlTable('worker_approvals', {
   id:varchar('id',{length:64}).primaryKey(),workerId:varchar('worker_id',{length:64}).notNull(),placementId:varchar('placement_id',{length:64}),
   kind:varchar('kind',{length:16}).notNull(),status:varchar('status',{length:24}).notNull().default('pending'),expectedVersion:int('expected_version').notNull(),
@@ -454,4 +484,4 @@ export const workerOperationEvents = mysqlTable('worker_operation_events', {
 },t=>[index('operation_history').on(t.workerId,t.occurredAt)]);
 export const workerDocumentVersions = mysqlTable('worker_document_versions', {
   id:varchar('id',{length:64}).primaryKey(),workerId:varchar('worker_id',{length:64}).notNull(),document:json('document').notNull(),removedBy:varchar('removed_by',{length:64}).notNull(),removedAt:datetime('removed_at',{fsp:3,mode:'date'}).notNull(),
-});
+}, table => [index('worker_doc_versions_idx').on(table.workerId, table.removedAt)]);

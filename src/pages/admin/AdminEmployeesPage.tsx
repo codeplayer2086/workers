@@ -8,17 +8,20 @@ import {
   List,
   Mail,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserCog,
   UserPlus,
 } from 'lucide-react';
 import { AdminPasswordResetDialog } from '../../components/admin/AdminPasswordResetDialog';
+import { EmployeePermissionsDialog } from '../../components/admin/EmployeePermissionsDialog';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import {
   AdminUserProfileModal,
   type ManagedUserProfileTarget,
 } from '../../components/admin/AdminUserProfileModal';
 import { apiFetch } from '../../lib/api';
+import { EMPLOYEE_PERMISSIONS, resolveEmployeePermissions } from '../../lib/employee-permissions';
 import { getPasswordPolicyError, MIN_PASSWORD_LENGTH } from '../../lib/validation';
 import type { AdminEmployeeRow } from '../../types/portal';
 
@@ -44,6 +47,7 @@ export function AdminEmployeesPage() {
   const [profileTarget, setProfileTarget] = useState<AdminEmployeeRow | null>(null);
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<AdminEmployeeRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [permissionsTarget, setPermissionsTarget] = useState<AdminEmployeeRow | null>(null);
   const [passwordResetTarget, setPasswordResetTarget] = useState<AdminEmployeeRow | null>(null);
 
   useEffect(() => {
@@ -129,6 +133,17 @@ export function AdminEmployeesPage() {
     setFeedback(`Updated profile for ${updated.fullName}.`);
   };
 
+  function permissionsButton(employee: AdminEmployeeRow) {
+    return (
+      <button type="button" onClick={() => setPermissionsTarget(employee)}
+        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+        <ShieldCheck className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+        Permissions
+        <span className="rounded bg-slate-100 px-1.5 py-0.5 tabular-nums">{resolveEmployeePermissions(employee.permissions).length}/{EMPLOYEE_PERMISSIONS.length}</span>
+      </button>
+    );
+  }
+
   return (
     <DashboardShell title="Dhaka Staff Accounts" breadcrumb="Admin / Employees">
       <div className="space-y-6">
@@ -148,7 +163,7 @@ export function AdminEmployeesPage() {
             Register Internal Employee Account
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            All internal employees share the central Dhaka worker directory.
+            New employees start with all permissions. You can change their access after creating the account.
           </p>
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-4">
             <input
@@ -208,7 +223,7 @@ export function AdminEmployeesPage() {
               Internal Agency Staff ({employees.length})
             </h2>
 
-            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <div className="hidden items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 md:inline-flex">
               <button
                 type="button"
                 onClick={() => handleViewModeChange('GRID')}
@@ -244,8 +259,9 @@ export function AdminEmployeesPage() {
             <div className="p-8 text-center text-sm text-slate-500">
               No internal employees registered yet.
             </div>
-          ) : viewMode === 'GRID' ? (
-            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 xl:grid-cols-3">
+          ) : (
+            <>
+            <div className={`grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 md:gap-4 md:p-5 xl:grid-cols-3 ${viewMode === 'LIST' ? 'md:hidden' : ''}`}>
               {employees.map((emp) => (
                 <div
                   key={emp.id}
@@ -254,13 +270,14 @@ export function AdminEmployeesPage() {
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                        <h3 className="[overflow-wrap:anywhere] font-display text-sm font-bold text-slate-900 md:truncate">
                           {emp.fullName}
                         </h3>
-                        <p className="mt-0.5 flex items-center gap-1 truncate font-mono-tabular text-xs text-slate-600">
+                        <p className="mt-0.5 flex items-center gap-1 [overflow-wrap:anywhere] font-mono-tabular text-xs text-slate-600 md:truncate">
                           <Mail className="h-3 w-3 shrink-0 text-slate-400" />
                           {emp.email}
                         </p>
+                        <p className="mt-1 text-xs text-slate-500 md:hidden">Employee</p>
                       </div>
                       <span
                         className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
@@ -289,6 +306,7 @@ export function AdminEmployeesPage() {
                         <UserCog className="h-3.5 w-3.5" />
                         <span>Profile & Edit</span>
                       </button>
+                      {permissionsButton(emp)}
                       <button
                         type="button"
                         onClick={() => setPasswordResetTarget(emp)}
@@ -311,7 +329,7 @@ export function AdminEmployeesPage() {
                         type="button"
                         onClick={() => setDeleteConfirmTarget(emp)}
                         aria-label={`Delete ${emp.fullName}`}
-                        className="rounded-md border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100"
+                        className="min-w-11 rounded-md border border-red-200 bg-red-50 p-1.5 md:min-w-0 text-red-700 hover:bg-red-100"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -320,8 +338,8 @@ export function AdminEmployeesPage() {
                 </div>
               ))}
             </div>
-          ) : (
-            <div className="overflow-x-auto">
+            {viewMode === 'LIST' && (
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -352,6 +370,7 @@ export function AdminEmployeesPage() {
                           >
                             Profile & Edit
                           </button>
+                          {permissionsButton(emp)}
                           <button
                             type="button"
                             onClick={() => setPasswordResetTarget(emp)}
@@ -382,6 +401,8 @@ export function AdminEmployeesPage() {
                 </tbody>
               </table>
             </div>
+            )}
+            </>
           )}
         </div>
       </div>
@@ -400,6 +421,19 @@ export function AdminEmployeesPage() {
           setFeedback('Deleted employee account.');
         }}
       />
+
+      {permissionsTarget && (
+        <EmployeePermissionsDialog
+          key={permissionsTarget.id}
+          employee={permissionsTarget}
+          onClose={() => setPermissionsTarget(null)}
+          onSaved={permissions => {
+            setEmployees(previous => previous.map(employee => employee.id === permissionsTarget.id ? { ...employee, permissions } : employee));
+            setFeedback(`Updated permissions for ${permissionsTarget.fullName}.`);
+            setPermissionsTarget(null);
+          }}
+        />
+      )}
 
       {passwordResetTarget && (
         <AdminPasswordResetDialog

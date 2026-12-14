@@ -24,21 +24,26 @@ import { CVDocumentA4 } from '../../components/cv/CVDocumentA4';
 import { useBatchCvDispatch } from '../../components/cv/useBatchCvDispatch';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { useAuth } from '../../context/AuthContext';
+import { hasEmployeePermission } from '../../lib/employee-permissions';
 import { apiFetch } from '../../lib/api';
 import { OCCUPATIONS, type CvLang } from '../../lib/cv-dictionary';
 import {
   buildMultiWorkerWhatsAppCaption,
+  canReceiveWhatsAppCv,
+  type WhatsAppDispatchStatus,
   formatNormalizedPhoneDisplay,
   parseSelectedWorkerIdsQuery,
   serializeWorkerIdsQuery,
 } from '../../lib/whatsapp-utils';
-import type { AgentCustomerItem, Company, WorkerSummary } from '../../types/portal';
+import type { CvRecipient, Company, WorkerSummary } from '../../types/portal';
 
 export function AgentSendCvPage() {
   const { t, isAr } = useCompanyLocale();
   const [cvLayout, setCvLayout] = useCvLayout();
   const { user, company, template } = useAuth();
   const isStaff = user?.role === 'ADMIN' || user?.role === 'EMPLOYEE';
+  const canManageCustomers = user?.role === 'COMPANY' || hasEmployeePermission(user, 'customers.manage');
+  const recipientsUrl = canManageCustomers ? '/api/whatsapp/customers' : '/api/whatsapp/recipients';
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [staffCompanies, setStaffCompanies] = useState<Company[]>([]);
@@ -54,8 +59,8 @@ export function AgentSendCvPage() {
   const [loadingWorkers, setLoadingWorkers] = useState(true);
   const [workersError, setWorkersError] = useState<string | null>(null);
 
-  const [customers, setCustomers] = useState<AgentCustomerItem[]>([]);
-  const [gatewayConfigured, setGatewayConfigured] = useState(true);
+  const [customers, setCustomers] = useState<CvRecipient[]>([]);
+  const [gateway, setGateway] = useState<WhatsAppDispatchStatus | null>(null);
   const [loadingCustomers, setLoadingCustomers] = useState(true);
   const [customersError, setCustomersError] = useState<string | null>(null);
   const [addingCustomer, setAddingCustomer] = useState(false);
@@ -71,6 +76,9 @@ export function AgentSendCvPage() {
 
   const [language, setLanguage] = useState<CvLang>('EN');
   const [format, setFormat] = useState<'PDF' | 'PNG'>('PDF');
+  const gatewayConfigured = gateway?.automatedFormats.includes(format) ?? false;
+  const cloudDispatch = gateway?.provider === 'cloud' && gatewayConfigured;
+  const requiresVerification = gateway?.provider === 'gateway';
   const [caption, setCaption] = useState('');
   const [copiedCaption, setCopiedCaption] = useState(false);
 
@@ -84,8 +92,8 @@ export function AgentSendCvPage() {
 
     const [workersRes, customersRes] = await Promise.allSettled([
       apiFetch<WorkerSummary[]>('/api/candidates'),
-      apiFetch<{ gateway: { configured: boolean }; customers: AgentCustomerItem[] }>(
-        '/api/whatsapp/customers'
+      apiFetch<{ gateway: WhatsAppDispatchStatus; customers: CvRecipient[] }>(
+        recipientsUrl
       ),
     ]);
 
@@ -105,7 +113,7 @@ export function AgentSendCvPage() {
 
     if (customersRes.status === 'fulfilled') {
       setCustomers(customersRes.value.customers);
-      setGatewayConfigured(customersRes.value.gateway.configured);
+      setGateway(customersRes.value.gateway);
     } else {
       setCustomersError(
         customersRes.reason instanceof Error
@@ -129,7 +137,7 @@ export function AgentSendCvPage() {
         })
         .catch(() => {});
     }
-  }, [isStaff]);
+  }, [isStaff, recipientsUrl]);
 
   // Keep URL ?workers=... synced cleanly when agent modifies worker selection
   useEffect(() => {
@@ -145,11 +153,11 @@ export function AgentSendCvPage() {
   const refreshCustomersOnly = async () => {
     try {
       const res = await apiFetch<{
-        gateway: { configured: boolean };
-        customers: AgentCustomerItem[];
-      }>('/api/whatsapp/customers');
+        gateway: WhatsAppDispatchStatus;
+        customers: CvRecipient[];
+      }>(recipientsUrl);
       setCustomers(res.customers);
-      setGatewayConfigured(res.gateway.configured);
+      setGateway(res.gateway);
     } catch {
       // Ignore silent post-send refresh error
     }
@@ -168,6 +176,7 @@ export function AgentSendCvPage() {
     executeDispatch,
   } = useBatchCvDispatch({
     gatewayConfigured,
+    cloudDispatch,
     agentName: user?.fullName || t("Company"),
     companyId: effectiveCompany?.id,
     companyName: effectiveCompany?.nameEn || 'Recruitment Partner',
@@ -208,10 +217,8 @@ export function AgentSendCvPage() {
 
   const eligibleCustomers = useMemo(
     () =>
-      gatewayConfigured
-        ? customers.filter((c) => c.whatsappStatus === 'VERIFIED')
-        : customers.filter((c) => c.whatsappStatus !== 'NOT_REGISTERED'),
-    [customers, gatewayConfigured]
+      customers.filter(customer => canReceiveWhatsAppCv(customer.whatsappStatus, requiresVerification)),
+    [customers, requiresVerification]
   );
 
   const filteredEligibleCustomers = useMemo(() => {
@@ -268,9 +275,7 @@ export function AgentSendCvPage() {
 
   const handleCustomerAdded = ({ customer }: SavedAgentCustomer) => {
     setCustomers((prev) => [customer, ...prev.filter((c) => c.id !== customer.id)]);
-    const eligible = gatewayConfigured
-      ? customer.whatsappStatus === 'VERIFIED'
-      : customer.whatsappStatus !== 'NOT_REGISTERED';
+    const eligible = canReceiveWhatsAppCv(customer.whatsappStatus, requiresVerification);
     if (eligible) {
       setSelectedCustomerIds((prev) => Array.from(new Set([...prev, customer.id])));
     }
@@ -323,13 +328,13 @@ export function AgentSendCvPage() {
       primaryAction={
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <Link to={isStaff ? '/employee/workers' : '/agent/candidates'} className="portal-action whitespace-nowrap shrink-0">{t("Browse Workers")}</Link>
-          <Link to="/agent/customers" className="portal-action whitespace-nowrap shrink-0">{isStaff ? 'Customers' : t("My Customers")}</Link>
+          {canManageCustomers && <Link to="/agent/customers" className="portal-action whitespace-nowrap shrink-0">{isStaff ? 'Customers' : t("My Customers")}</Link>}
         </div>
       }
     >
       <div className="space-y-5">
         <CvFormatSelector value={cvLayout} onChange={setCvLayout} />
-        {!gatewayConfigured && (
+        {gateway && !gatewayConfigured && (
           <div
             role="status"
             className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3.5 text-xs text-amber-950"
@@ -337,7 +342,7 @@ export function AgentSendCvPage() {
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <div>
               <p className="font-semibold">{t("Direct WhatsApp Share Mode Active")}</p>
-              <p className="mt-0.5 text-amber-900">{t("Central automated WhatsApp dispatch is offline. Submitting downloads a separate branded CV file for each selected worker, copies your signed summary greeting, and provides")}<span className="font-semibold">{t("Open WhatsApp")}</span>{t("chat links per client.")}</p>
+              <p className="mt-0.5 text-amber-900">{gateway.provider === 'cloud' ? t("This file format uses direct WhatsApp sharing.") : <>{t("Central automated WhatsApp dispatch is offline. Submitting downloads a separate branded CV file for each selected worker, copies your signed summary greeting, and provides")}<span className="font-semibold">{t("Open WhatsApp")}</span>{t("chat links per client.")}</>}</p>
             </div>
           </div>
         )}
@@ -530,13 +535,13 @@ export function AgentSendCvPage() {
                     <MessageCircle className="h-4 w-4" aria-hidden="true" />
                     <span>
                       2.{' '}
-                      {gatewayConfigured
+                      {requiresVerification
                         ? t("Select Verified Client Recipients")
                         : t("Select Client Recipients")}
                     </span>
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {gatewayConfigured
+                    {cloudDispatch ? t("Choose clients who agreed to receive WhatsApp messages.") : gatewayConfigured
                       ? t("Verified householders receive all selected CV files automatically.")
                       : t("Choose clients to generate direct WhatsApp links for.")}
                   </p>
@@ -559,14 +564,14 @@ export function AgentSendCvPage() {
                       className="font-semibold text-slate-500 hover:text-slate-800 whitespace-nowrap"
                     >{t("Clear")}</button>
                   )}
-                  <button
+                  {canManageCustomers && <button
                     type="button"
                     onClick={() => setAddingCustomer(true)}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                   >
                     <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{t("Add Customer")}</span>
-                  </button>
+                  </button>}
                 </div>
               </div>
 
@@ -583,12 +588,13 @@ export function AgentSendCvPage() {
               ) : eligibleCustomers.length === 0 ? (
                 <div className="p-6 text-xs text-slate-600">
                   <p className="font-semibold text-slate-900">
-                    {gatewayConfigured
+                    {!canManageCustomers ? 'No eligible recipients.' : requiresVerification
                       ? t("No WhatsApp-verified householders in your directory yet.")
                       : t("No eligible householders in your directory yet.")}
                   </p>
+                  {canManageCustomers && <>
                   <p className="mt-1">
-                    {gatewayConfigured
+                    {requiresVerification
                       ? t("Add or verify householder numbers in My Customers before sending automated CVs.")
                       : t("Add householder contacts in My Customers to share worker CVs via WhatsApp.")}
                   </p>
@@ -606,6 +612,7 @@ export function AgentSendCvPage() {
                       className="portal-action whitespace-nowrap shrink-0"
                     >{isStaff ? 'Manage Customers' : t("Manage My Customers")}</Link>
                   </div>
+                  </>}
                 </div>
               ) : (
                 <>
@@ -616,7 +623,7 @@ export function AgentSendCvPage() {
                         type="text"
                         value={customerSearch}
                         onChange={(e) => setCustomerSearch(e.target.value)}
-                        placeholder={t("Filter householders by name, phone, or notes...")}
+                        placeholder={t(canManageCustomers ? "Filter householders by name, phone, or notes..." : "Search by name or phone")}
                         aria-label={t("Search client recipients")}
                         className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs text-slate-900"
                       />
@@ -909,6 +916,7 @@ export function AgentSendCvPage() {
           aria-hidden="true"
         >
           <CVDocumentA4
+            hideSensitiveDetails={cloudDispatch}
                   layout={cvLayout}
             ref={offscreenCvRef}
             candidate={renderTargetWorker}
@@ -918,8 +926,9 @@ export function AgentSendCvPage() {
           />
         </div>
       )}
-      {addingCustomer && (
+      {canManageCustomers && addingCustomer && (
         <AddCustomerDialog
+          canVerifyNumbers={gateway?.canVerifyNumbers === true}
           onClose={() => setAddingCustomer(false)}
           onSaved={handleCustomerAdded}
         />

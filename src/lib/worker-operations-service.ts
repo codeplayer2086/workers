@@ -19,15 +19,36 @@ export function profileFingerprint(profile:Record<string,any>){
  const canonical=(v:any):any=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
  return crypto.createHash('sha256').update(JSON.stringify(canonical(Object.fromEntries(Object.entries(profile).filter(([key])=>!ignored.has(key)))))).digest('hex');
 }
-export function currentVideoRevision(workerId:string){const source=path.join(resolveUploadRoot(process.env),'worker-videos',crypto.createHash('sha256').update(workerId).digest('hex')+'.mp4');try{const stat=fs.statSync(source);return `${stat.ino}:${stat.mtimeMs}:${stat.size}`;}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}}
-export function snapshotVideo(profile: Record<string,any>, workerId: string) {
-  const root = path.join(resolveUploadRoot(process.env),'worker-videos');
-  const source = path.join(root,crypto.createHash('sha256').update(workerId).digest('hex')+'.mp4');
-  if (!fs.existsSync(source)) return {...profile, videoSnapshot:null,videoRevision:null};
-  const revision=currentVideoRevision(workerId);
-  const id = crypto.randomUUID()+'.mp4'; const dir=path.join(root,'snapshots'); fs.mkdirSync(dir,{recursive:true});fs.copyFileSync(source,path.join(dir,id));
-  if(revision!==currentVideoRevision(workerId))throw new LifecycleError('Video changed during review preparation. Retry.');
-  return {...profile,videoSnapshot:id,videoRevision:revision};
+function workerVideoPath(workerId: string) {
+  return path.join(resolveUploadRoot(process.env), 'worker-videos', crypto.createHash('sha256').update(workerId).digest('hex') + '.mp4');
+}
+
+export async function currentVideoRevision(workerId: string) {
+  try {
+    const stat = await fs.promises.stat(workerVideoPath(workerId));
+    return `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+export async function snapshotVideo(profile: Record<string, any>, workerId: string) {
+  const source = workerVideoPath(workerId);
+  const revision = await currentVideoRevision(workerId);
+  if (!revision) return { ...profile, videoSnapshot: null, videoRevision: null };
+  const id = crypto.randomUUID() + '.mp4';
+  const dir = path.join(path.dirname(source), 'snapshots');
+  await fs.promises.mkdir(dir, { recursive: true });
+  const snapshot = path.join(dir, id);
+  try {
+    await fs.promises.copyFile(source, snapshot);
+    if (revision !== await currentVideoRevision(workerId)) throw new LifecycleError('Video changed during review preparation. Retry.');
+  } catch (error) {
+    await fs.promises.rm(snapshot, { force: true }).catch(() => {});
+    throw error;
+  }
+  return { ...profile, videoSnapshot: id, videoRevision: revision };
 }
 export async function projectLifecycle(conn:PoolConnection,id:string,state:any){
  const date=(v:any)=>v?new Date(v).toISOString().replace('T',' ').replace('Z',''):null;
@@ -45,20 +66,27 @@ export async function initializeWorker(conn: PoolConnection, id: string) {
     placementId='legacy_'+crypto.createHash('sha256').update(id).digest('hex').slice(0,40);
     const [states]=await conn.query<RowDataPacket[]>('SELECT * FROM worker_lifecycle WHERE worker_id=?',[id]);
     const raw=states[0];const state=raw?{status:raw.status,contactedAt:raw.contacted_at,countdownDeadline:raw.countdown_deadline,stoppedAt:raw.stopped_at,completedAt:raw.completed_at,finalDecisionAt:raw.final_decision_at,version:raw.version}:emptyLifecycle();
-    await conn.query('INSERT IGNORE INTO worker_placements (id,worker_id,company_id,profile,state,placed_at,ended_at,end_reason,legacy) VALUES (?,?,?,?,?,?,?, ?,TRUE)',[placementId,id,w.contracted_company_id,JSON.stringify(snapshotVideo(workerProfile(w),id)),JSON.stringify(state),w.contracted_at||null,state.status==='return' ? raw?.final_decision_at || null:null,state.status==='return'?'Legacy return':null]);
+    await conn.query('INSERT IGNORE INTO worker_placements (id,worker_id,company_id,profile,state,placed_at,ended_at,end_reason,legacy) VALUES (?,?,?,?,?,?,?, ?,TRUE)',[placementId,id,w.contracted_company_id,JSON.stringify(await snapshotVideo(workerProfile(w),id)),JSON.stringify(state),w.contracted_at||null,state.status==='return' ? raw?.final_decision_at || null:null,state.status==='return'?'Legacy return':null]);
     await conn.query("INSERT IGNORE INTO worker_operation_events (id,worker_id,placement_id,actor_id,action,details,occurred_at) SELECT e.id,e.worker_id,?,e.actor_id,e.action,JSON_OBJECT('notes',e.notes,'status',e.new_status,'previousStatus',e.previous_status,'supportingNotes',p.supporting_notes,'description',p.description,'resolution',p.resolution_notes),e.occurred_at FROM lifecycle_events e LEFT JOIN contract_problems p ON p.id=e.problem_id WHERE e.worker_id=?",[placementId,id]);
     if(state.status==='return')placementId=null;
   }
   const [unlinked]=w.contracted_company_id?[[]]:await conn.query<RowDataPacket[]>("SELECT worker_id FROM worker_lifecycle WHERE worker_id=? AND status<>'pending_contact'",[id]);
   const published=w.status==='PUBLISHED'&&!unlinked.length;
   if(unlinked.length)await event(conn,id,w.registered_by_id,'MIGRATION_REVIEW_REQUIRED',{reason:'Legacy follow-up has no confirmed company; catalog visibility held for admin review.'});
-  await conn.query('INSERT INTO worker_operations VALUES (?,0,?,FALSE,?,?,UTC_TIMESTAMP(3))',[id,published,JSON.stringify(snapshotVideo(workerProfile(w),id)),placementId]);
+  await conn.query('INSERT INTO worker_operations (worker_id,version,published,archived,approved_profile,current_placement_id,updated_at) VALUES (?,0,?,FALSE,?,?,UTC_TIMESTAMP(3))',[id,published,JSON.stringify(await snapshotVideo(workerProfile(w),id)),placementId]);
   if(w.status==='CONTRACTED'&&!placementId)await event(conn,id,w.registered_by_id,'MIGRATION_REVIEW_REQUIRED',{reason:'Contracted worker has no confirmed current company'});
   const [result]=await conn.query<RowDataPacket[]>('SELECT * FROM worker_operations WHERE worker_id=? FOR UPDATE',[id]);
   return {worker:w,operations:result[0]};
 }
 export async function transaction<T>(run:(conn:PoolConnection)=>Promise<T>) {
   const conn=await pool.getConnection();try {await conn.beginTransaction();const result=await run(conn);await conn.commit();return result;}catch(error){await conn.rollback();throw error;}finally{conn.release();}
+}
+
+export async function backfillWorkerOperations() {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    'SELECT w.id FROM workers w LEFT JOIN worker_operations o ON o.worker_id=w.id WHERE o.worker_id IS NULL',
+  );
+  for (const { id } of rows) await transaction(conn => initializeWorker(conn, id));
 }
 
 export async function archiveWorker(workerId: string, actorId: string) {
@@ -89,7 +117,7 @@ export async function requestApproval(id:string,actor:string,input:{requestId:st
     if(input.kind==='place'&&(!o.published||o.current_placement_id))throw new LifecycleError('Only published available workers can be placed.');
     if(['success','return','release'].includes(input.kind)&&!o.current_placement_id)throw new LifecycleError('No current placement.');
     const [pending]=await conn.query<RowDataPacket[]>("SELECT id FROM worker_approvals WHERE worker_id=? AND kind=? AND status='pending'",[id,input.kind]);if(pending.length)throw new LifecycleError('An approval request is already pending.');
-    await conn.query('INSERT INTO worker_approvals (id,worker_id,placement_id,kind,expected_version,payload,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3))',[input.requestId,id,o.current_placement_id,input.kind,o.version,JSON.stringify(input.kind==='publish'?{...input,profileSnapshot:snapshotVideo(workerProfile(worker),id),profileFingerprint:profileFingerprint(workerProfile(worker))}:input),actor]);
+    await conn.query('INSERT INTO worker_approvals (id,worker_id,placement_id,kind,expected_version,payload,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3))',[input.requestId,id,o.current_placement_id,input.kind,o.version,JSON.stringify(input.kind==='publish'?{...input,profileSnapshot:await snapshotVideo(workerProfile(worker),id),profileFingerprint:profileFingerprint(workerProfile(worker))}:input),actor]);
     await event(conn,id,actor,'APPROVAL_REQUESTED',input,o.current_placement_id);return {id:input.requestId};
   });
 }
@@ -102,7 +130,7 @@ export async function decideApproval(requestId:string,actor:string,approve:boole
   if(approve){
    if(r.expected_version!==o.version)throw new LifecycleError('Worker changed since submission. Request changes and resubmit.');
    if(r.kind==='publish'){
-    if(!data.profileSnapshot||data.profileFingerprint!==profileFingerprint(workerProfile(worker))||data.profileSnapshot.videoRevision!==currentVideoRevision(id))throw new LifecycleError('Submitted profile or video changed. Request changes and resubmit.');
+    if(!data.profileSnapshot||data.profileFingerprint!==profileFingerprint(workerProfile(worker))||data.profileSnapshot.videoRevision!==await currentVideoRevision(id))throw new LifecycleError('Submitted profile or video changed. Request changes and resubmit.');
     const missing=workerCoreMissing(data.profileSnapshot);if(missing.length)throw new LifecycleError(missing.join(', '),400);
     await conn.query('UPDATE worker_operations SET published=TRUE,approved_profile=? WHERE worker_id=?',[JSON.stringify({...data.profileSnapshot,status:'PUBLISHED'}),id]);await conn.query("UPDATE workers SET status=? WHERE id=?",[o.current_placement_id?'CONTRACTED':'PUBLISHED',id]);
    }else if(r.kind==='place'){

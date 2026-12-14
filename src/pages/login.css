@@ -1,0 +1,94 @@
+.login-card {
+  max-width: 746px;
+}
+
+@media (min-width: 768px) {
+  .login-screen {
+    --login-width-unit: clamp(1px, calc((100vw - 48px) / 746), 2px);
+    --login-unit: clamp(1px, calc((100dvh - 48px) / 528), var(--login-width-unit));
+  }
+
+  .login-card {
+    max-width: calc(746 * var(--login-width-unit));
+    min-height: calc(528 * var(--login-unit));
+    gap: calc(12 * var(--login-unit));
+    padding: calc(19 * var(--login-unit));
+    border-radius: calc(8 * var(--login-unit));
+  }
+
+  .login-brand {
+    padding: calc(32 * var(--login-unit)) calc(12 * var(--login-unit));
+  }
+
+  .login-logo {
+    max-width: calc(328 * var(--login-unit));
+  }
+
+  .login-title {
+    margin-top: calc(36 * var(--login-unit));
+    font-size: calc(16 * var(--login-unit));
+    line-height: 1.5;
+  }
+
+  .login-subtitle {
+    margin-top: calc(6 * var(--login-unit));
+  }
+
+  .login-form-panel {
+    padding: calc(24 * var(--login-unit)) calc(12 * var(--login-unit));
+  }
+
+  .login-notice {
+    padding: calc(16 * var(--login-unit));
+  }
+
+  .login-form {
+    margin-top: calc(36 * var(--login-unit));
+    gap: calc(20 * var(--login-unit));
+    padding-inline: calc(16 * var(--login-unit));
+  }
+
+  .login-subtitle,
+  .login-notice,
+  .login-form :is(label, input, summary, [role='alert'], button[type='submit']) {
+    font-size: calc(14 * var(--login-unit));
+    line-height: 1.45;
+  }
+
+  .login-field {
+    margin-top: calc(6 * var(--login-unit));
+  }
+
+  .login-form input {
+    padding-block: calc(8 * var(--login-unit));
+    padding-inline-start: calc(12 * var(--login-unit));
+  }
+
+  #login-password {
+    padding-inline-end: calc(52 * var(--login-unit));
+  }
+
+  .login-password-toggle {
+    width: calc(40 * var(--login-unit));
+  }
+
+  .login-help {
+    margin-top: calc(8 * var(--login-unit));
+  }
+
+  .login-help p {
+    font-size: calc(12 * var(--login-unit));
+    line-height: 1.5;
+  }
+
+  .login-submit {
+    gap: calc(8 * var(--login-unit));
+    padding-block: calc(8 * var(--login-unit));
+  }
+
+  .login-password-toggle svg,
+  .login-submit svg {
+    width: calc(16 * var(--login-unit));
+    height: calc(16 * var(--login-unit));
+  }
+}

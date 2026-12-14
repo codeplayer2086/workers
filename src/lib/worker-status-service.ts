@@ -5,6 +5,7 @@ import { completeContractIfDue, LifecycleError, planLifecycleTransition, retireU
 import { emptyLifecycle } from './worker-directory-lifecycle.ts';
 import { workerCoreMissing } from './worker-operations-policy.ts';
 import { decode, event, initializeWorker, projectLifecycle, snapshotVideo, transaction, workerProfile } from './worker-operations-service.ts';
+import { createAsyncCache } from './async-cache.ts';
 
 export const WORKER_STATUS_ACTIONS = ['publish', 'unpublish', 'contact', 'flight', 'report_problem', 'solve', 'return'] as const;
 export interface WorkerStatusInput {
@@ -26,11 +27,12 @@ async function updatePlacementClock(conn: PoolConnection, workerId: string, plac
   const state: LifecycleState = decode(placement.state);
   const active = retireUnflownCountdown(state);
   const next = completeContractIfDue(active, now);
-  if (next === state) return;
+  if (next === state) return false;
   await savePlacementState(conn, workerId, placement.id, next);
   await conn.query('UPDATE worker_operations SET version=version+1,updated_at=UTC_TIMESTAMP(3) WHERE worker_id=?', [workerId]);
   await event(conn, workerId, null, active === state ? 'CONTRACT_SUCCESSFUL' : 'LEGACY_COUNTDOWN_RETIRED',
     { ...next, previousStatus: state.status }, placement.id);
+  return true;
 }
 
 // Called on reads as well as by the server clock; worker locks make repeated runs safe.
@@ -53,32 +55,37 @@ export async function completeExpiredWorkerContracts(workerId?: string) {
     workerId ? [workerId] : [],
   );
   const now = new Date();
+  let changed = false;
   for (const candidate of placements) {
     const state: LifecycleState = decode(candidate.state);
     if (retireUnflownCountdown(state) === state && completeContractIfDue(state, now) === state) continue;
     try {
-      await transaction(async conn => {
+      const updated = await transaction(async conn => {
         const { operations } = await initializeWorker(conn, candidate.worker_id);
         const [current] = await conn.query<RowDataPacket[]>('SELECT * FROM worker_placements WHERE id=? FOR UPDATE', [operations.current_placement_id]);
-        if (current[0]) await updatePlacementClock(conn, candidate.worker_id, current[0], now);
+        return current[0] ? updatePlacementClock(conn, candidate.worker_id, current[0], now) : false;
       });
+      changed ||= updated;
     } catch (error) {
       console.error('Failed to update contract countdown for worker:', candidate.worker_id, error);
     }
   }
+  return changed;
 }
 
 let clock: ReturnType<typeof setInterval> | undefined;
-export function startWorkerContractClock() {
-  if (clock) return;
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
+const clockCheck = createAsyncCache<void>(30_000);
+
+export function checkWorkerContractClock(): Promise<void> {
+  return clockCheck.get(async () => {
     try { await completeExpiredWorkerContracts(); }
     catch (error) { console.error('Contract countdown update failed:', error); }
-    finally { running = false; }
-  };
+  });
+}
+
+export function startWorkerContractClock() {
+  if (clock) return;
+  const tick = () => { void checkWorkerContractClock(); };
   clock = setInterval(() => { void tick(); }, 30000);
   clock.unref();
   void tick();
@@ -108,7 +115,7 @@ export async function changeWorkerStatus(workerId: string, actorId: string, inpu
       if (placement) throw new LifecycleError('A hired worker cannot be published as available.');
       const missing = workerCoreMissing(profile);
       if (missing.length) throw new LifecycleError('Complete these details before publishing: ' + missing.join(', '), 400);
-      const snapshot = snapshotVideo({ ...profile, status: 'PUBLISHED' }, workerId);
+      const snapshot = await snapshotVideo({ ...profile, status: 'PUBLISHED' }, workerId);
       await conn.query('UPDATE worker_operations SET published=TRUE,approved_profile=? WHERE worker_id=?', [JSON.stringify(snapshot), workerId]);
       await conn.query("UPDATE workers SET status='PUBLISHED',updated_by_id=?,updated_at=UTC_TIMESTAMP() WHERE id=?", [actorId, workerId]);
       action = 'PROFILE_PUBLISHED';
@@ -127,7 +134,7 @@ export async function changeWorkerStatus(workerId: string, actorId: string, inpu
       state = planLifecycleTransition(placement ? decode(placement.state) : emptyLifecycle(), 'contact', '', 0, now);
       if (!placement) {
         const [templates] = await conn.query<RowDataPacket[]>('SELECT * FROM company_cv_templates WHERE company_id=?', [companyId]);
-        const snapshot = snapshotVideo({ ...profile, status: 'CONTRACTED', contractedCompanyId: companyId, contractedCompanyName: companies[0].name_en, contractedAt: state.contactedAt, companySnapshot: workerProfile(companies[0]), templateSnapshot: templates[0] ? workerProfile(templates[0]) : null }, workerId);
+        const snapshot = await snapshotVideo({ ...profile, status: 'CONTRACTED', contractedCompanyId: companyId, contractedCompanyName: companies[0].name_en, contractedAt: state.contactedAt, companySnapshot: workerProfile(companies[0]), templateSnapshot: templates[0] ? workerProfile(templates[0]) : null }, workerId);
         const placementId = crypto.randomUUID();
         await conn.query('INSERT INTO worker_placements (id,worker_id,company_id,profile,state,placed_at,placed_by) VALUES (?,?,?,?,?,?,?)', [placementId, workerId, companyId, JSON.stringify(snapshot), JSON.stringify(state), sqlDate(state.contactedAt!), actorId]);
         placement = { id: placementId, company_id: companyId } as RowDataPacket;

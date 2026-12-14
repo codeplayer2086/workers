@@ -18,6 +18,18 @@ export const WHATSAPP_COUNTRY_CODES: Array<{
 ];
 
 export type WhatsAppVerificationStatus = 'VERIFIED' | 'NOT_REGISTERED' | 'UNVERIFIED';
+export type WhatsAppCvFormat = 'PDF' | 'PNG';
+export type WhatsAppDispatchStatus = {
+  configured: boolean;
+  provider: 'cloud' | 'gateway' | 'direct';
+  automatedFormats: WhatsAppCvFormat[];
+  canVerifyNumbers: boolean;
+  centralInstanceSet: boolean;
+};
+
+export function canReceiveWhatsAppCv(status: string, requiresVerification: boolean) {
+  return status === 'VERIFIED' || (!requiresVerification && status === 'UNVERIFIED');
+}
 
 export interface WhatsAppGatewayConfig {
   configured: boolean;

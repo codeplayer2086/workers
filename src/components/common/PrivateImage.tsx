@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getAuthToken } from '../../lib/api';
 import {
   fetchAuthenticatedDataUrl,
@@ -13,7 +13,8 @@ interface PrivateImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
 // use the cached Bearer path immediately instead of triggering repeated 401 round-trips.
 let preferBearerForPrivateFiles = false;
 
-export function PrivateImage({ src, onError, decoding = 'async', ...props }: PrivateImageProps) {
+export function PrivateImage({ src, onError, decoding = 'async', loading = 'lazy', ...props }: PrivateImageProps) {
+  const imageRef = useRef<HTMLImageElement>(null);
   const isPrivateApiFile = src.startsWith('/api/files/');
   const syncCached = isPrivateApiFile ? getCachedAuthenticatedDataUrl(src) : null;
   const shouldStartWithBearer =
@@ -41,7 +42,7 @@ export function PrivateImage({ src, onError, decoding = 'async', ...props }: Pri
     if (preferBearerForPrivateFiles && isPrivateApiFile && getAuthToken()) {
       setTriedBearerFallback(true);
       setResolvedSrc(undefined);
-      void fetchAuthenticatedDataUrl(src)
+      const load = () => void fetchAuthenticatedDataUrl(src)
         .then((dataUrl) => {
           if (active) setResolvedSrc(dataUrl);
         })
@@ -51,6 +52,16 @@ export function PrivateImage({ src, onError, decoding = 'async', ...props }: Pri
             setResolvedSrc(undefined);
           }
         });
+      if (loading === 'lazy' && imageRef.current && typeof IntersectionObserver !== 'undefined') {
+        const observer = new IntersectionObserver(entries => {
+          if (!entries.some(entry => entry.isIntersecting)) return;
+          observer.disconnect();
+          load();
+        }, { rootMargin: '250px' });
+        observer.observe(imageRef.current);
+        return () => { active = false; observer.disconnect(); };
+      }
+      load();
     } else {
       setResolvedSrc(src);
       setTriedBearerFallback(false);
@@ -59,7 +70,7 @@ export function PrivateImage({ src, onError, decoding = 'async', ...props }: Pri
     return () => {
       active = false;
     };
-  }, [src, isPrivateApiFile]);
+  }, [src, isPrivateApiFile, loading]);
 
   const handleError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
     if (!triedBearerFallback && isPrivateApiFile && getAuthToken()) {
@@ -92,6 +103,8 @@ export function PrivateImage({ src, onError, decoding = 'async', ...props }: Pri
   return (
     <img
       {...props}
+      ref={imageRef}
+      loading={loading}
       decoding={decoding}
       data-private-src={isPrivateApiFile ? src : undefined}
       src={resolvedSrc}

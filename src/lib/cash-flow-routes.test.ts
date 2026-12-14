@@ -53,9 +53,11 @@ test('cash flow endpoints enforce staff access and reject malformed entries befo
   process.env.SESSION_SECRET ||= 'cash-flow-test-secret-0123456789abcdef0123456789abcdef';
   try {
     const call = harness();
+    const restricted = { ...actors[0], permissions: [] };
     for (const [method, path] of [['GET', '/api/cash-flow'], ['GET', '/api/cash-flow/options'], ['GET', '/api/cash-flow/summary'], ['GET', '/api/cash-flow/report'], ['POST', '/api/cash-flow']]) {
       assert.equal((await call(method, path, null)).statusCode, 401);
       assert.equal((await call(method, path, actors[3])).statusCode, 403);
+      assert.equal((await call(method, path, restricted)).statusCode, 403);
     }
     for (const actor of actors.slice(0, 3)) {
       assert.equal((await call('GET', '/api/cash-flow/report', actor, undefined, { from: '2026-01-02', to: '2026-01-01' })).statusCode, 400);
@@ -91,17 +93,18 @@ test('cash flow persists company payments and expenses, shares staff history, an
   try {
     for (const ddl of [
       'users (id VARCHAR(64) PRIMARY KEY, full_name VARCHAR(255) NOT NULL)',
-      'workers (id VARCHAR(64) PRIMARY KEY, worker_code VARCHAR(64) NOT NULL, full_name_en VARCHAR(255) NOT NULL)',
+      'workers (id VARCHAR(64) PRIMARY KEY, worker_code VARCHAR(64) NOT NULL, full_name_en VARCHAR(255) NOT NULL, registered_by_id VARCHAR(64) NOT NULL)',
       'companies (id VARCHAR(64) PRIMARY KEY, name_en VARCHAR(255) NOT NULL, is_active BOOLEAN NOT NULL)',
       `cash_flow_entries (id VARCHAR(64) PRIMARY KEY, type ENUM('PAYMENT','DEPOSIT') NOT NULL, worker_id VARCHAR(64) NULL,
         company_id VARCHAR(64) NULL, placement_id VARCHAR(64) NULL, amount DECIMAL(14,2) NOT NULL, currency VARCHAR(3) NOT NULL, comment TEXT NULL,
-        transaction_date DATE NULL, transaction_reference VARCHAR(120) NULL, payment_method ENUM('CASH','BANK','OTHER') NULL,
+        transaction_date DATE NULL, uses_recorded_date BOOLEAN NOT NULL DEFAULT FALSE,
+        transaction_reference VARCHAR(120) NULL, payment_method ENUM('CASH','BANK','OTHER') NULL,
         created_by_id VARCHAR(64) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         version INT NOT NULL DEFAULT 0, deleted_at DATETIME(3) NULL)`,
-      'audit_logs (id VARCHAR(64) PRIMARY KEY, actor_id VARCHAR(64), action VARCHAR(120), entity_type VARCHAR(64), entity_id VARCHAR(64), metadata JSON, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)',
+      'audit_logs (id VARCHAR(64) PRIMARY KEY, actor_id VARCHAR(64), action VARCHAR(120), entity_type VARCHAR(64), entity_id VARCHAR(64), worker_id VARCHAR(64), metadata JSON, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)',
     ]) await connection.query(`CREATE TEMPORARY TABLE ${ddl}`);
     for (const actor of actors) await connection.query('INSERT INTO users VALUES (?,?)', [actor.id, actor.fullName]);
-    await connection.query("INSERT INTO workers VALUES ('cash_worker','W-001','Test Worker')");
+    await connection.query("INSERT INTO workers VALUES ('cash_worker','W-001','Test Worker','cash_admin')");
     await connection.query("INSERT INTO companies VALUES ('cash_payer','International Company',TRUE),('cash_inactive','Inactive Company',FALSE)");
     const database = drizzle(connection, { schema, mode: 'default' });
     const call = harness(database);
@@ -117,7 +120,7 @@ test('cash flow persists company payments and expenses, shares staff history, an
     assert.equal((await call('POST', '/api/cash-flow', actors[0], { ...payment, requestId: crypto.randomUUID(), workerId: 'missing' })).statusCode, 400);
     assert.equal((await call('POST', '/api/cash-flow', actors[0], { ...payment, requestId: crypto.randomUUID(), companyId: 'cash_inactive' })).statusCode, 400);
     assert.equal((await call('POST', '/api/cash-flow', actors[0], { ...expense, requestId: crypto.randomUUID(), comment: ' ' })).statusCode, 400);
-    await connection.query("INSERT INTO cash_flow_entries (id,type,worker_id,amount,currency,created_by_id,created_at) VALUES ('cash_legacy','DEPOSIT','cash_worker','25.00','USD','cash_admin',UTC_TIMESTAMP())");
+    await connection.query("INSERT INTO cash_flow_entries (id,type,worker_id,amount,currency,created_by_id,transaction_date,uses_recorded_date) VALUES ('cash_legacy','DEPOSIT','cash_worker','25.00','USD','cash_admin',?,TRUE)", [current.to]);
     await connection.query("INSERT INTO cash_flow_entries (id,type,company_id,amount,currency,created_by_id,transaction_date) VALUES ('cash_previous','PAYMENT','cash_payer','100.00','USD','cash_admin',?),('cash_sar','PAYMENT','cash_payer','5.50','SAR','cash_admin',?)", [previous.from, current.from]);
     for (const actor of actors.slice(0, 3)) {
       const result = await call('GET', '/api/cash-flow', actor);
@@ -139,6 +142,17 @@ test('cash flow persists company payments and expenses, shares staff history, an
       assert.equal(legacy.companyId, null);
       assert.equal(legacy.workerId, 'cash_worker');
     }
+    const accountant = { ...actors[0], permissions: ['cash_flow.access'] } satisfies AuthenticatedUser;
+    const restrictedList = await call('GET', '/api/cash-flow', accountant);
+    assert.equal(restrictedList.statusCode, 200);
+    assert.equal(restrictedList.body.total, 3);
+    const restrictedLegacy = restrictedList.body.entries.find((entry: any) => entry.id === 'cash_legacy');
+    assert.equal(restrictedLegacy.workerId, null);
+    assert.equal(restrictedLegacy.workerName, null);
+    assert.equal(restrictedLegacy.workerCode, null);
+    assert.equal(restrictedLegacy.amount, '25.00');
+    const hiddenWorkerSearch = await call('GET', '/api/cash-flow', accountant, undefined, { search: 'W-001' });
+    assert.equal(hiddenWorkerSearch.body.total, 0);
     const filtered = await call('GET', '/api/cash-flow', actors[2], undefined, { type: 'DEPOSIT', search: 'RCPT-1' });
     assert.equal(filtered.body.total, 1);
     const bank = await call('GET', '/api/cash-flow', actors[2], undefined, { missingBankReference: '1' });
@@ -220,6 +234,8 @@ test('cash flow persists company payments and expenses, shares staff history, an
     assert.equal((await call('PATCH', correctionPath, actors[1], edit, {}, target)).statusCode, 200);
     assert.equal((await call('PATCH', correctionPath, actors[1], { ...edit, amount: '0.01' }, {}, target)).statusCode, 409);
     assert.equal((await call('PATCH', correctionPath, actors[2], { ...edit, requestId: crypto.randomUUID() }, {}, target)).statusCode, 409);
+    assert.equal((await call('PATCH', correctionPath, actors[1], { ...edit, expectedVersion: 1, amount: '0.01' }, {}, target)).statusCode, 409);
+    assert.equal((await call('PATCH', correctionPath, actors[1], edit, {}, { id: expense.requestId })).statusCode, 409);
     const editedReport = await call('GET', '/api/cash-flow/report', actors[0], undefined, { ...current, company: 'cash_payer' });
     assert.deepEqual(editedReport.body.totals, { payments: '0.00', expenses: '922.40', net: '-922.40' });
     const updated = editedReport.body.entries.find((entry: any) => entry.id === payment.requestId);
@@ -266,8 +282,8 @@ test('cash flow persists company payments and expenses, shares staff history, an
     const legacyTarget = { id: 'cash_legacy' };
     const legacyEdit = { ...edit, requestId: crypto.randomUUID(), companyId: null, transactionDate: null };
     assert.equal((await call('PATCH', correctionPath, actors[1], legacyEdit, {}, legacyTarget)).statusCode, 200);
-    const [legacyRows] = await connection.query<any[]>("SELECT worker_id,placement_id,transaction_date FROM cash_flow_entries WHERE id='cash_legacy'");
-    assert.deepEqual(legacyRows, [{ worker_id: 'cash_worker', placement_id: 'legacy_placement', transaction_date: null }]);
+    const [legacyRows] = await connection.query<any[]>("SELECT worker_id,placement_id,DATE_FORMAT(transaction_date,'%Y-%m-%d') AS transaction_date,uses_recorded_date FROM cash_flow_entries WHERE id='cash_legacy'");
+    assert.deepEqual(legacyRows, [{ worker_id: 'cash_worker', placement_id: 'legacy_placement', transaction_date: current.to, uses_recorded_date: 1 }]);
   } finally {
     invalidateUserAuthCache();
     // Destroy this connection so temporary tables cannot leak to later pool users.

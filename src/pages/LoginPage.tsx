@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Building2, Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { Eye, EyeOff, LogIn } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import loginTheme from '../assets/images/login-page-theme.jpeg';
+import './login.css';
+
+// Coordinates of the logo in the supplied theme reference.
+const logoCrop = { left: 691, top: 202, width: 328, height: 284, sourceWidth: 1456 };
 
 export function LoginPage() {
   const { loginWithCredentials } = useAuth();
@@ -19,8 +24,9 @@ export function LoginPage() {
     else navigate('/agent');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -34,131 +40,100 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
-      {/* Left Brand / Overview Panel */}
-      <div className="hidden w-1/2 flex-col justify-between bg-slate-900 p-12 text-white lg:flex">
-        <div>
-          <div className="flex items-center gap-3">
-            <Building2 className="h-6 w-6 text-sky-400" />
-            <span className="font-display text-xl font-bold tracking-tight">Mother Overseas</span>
+    <main className="login-screen grid min-h-dvh place-items-center bg-[#032733] px-4 py-6 md:px-6">
+      <div className="login-card grid w-full gap-4 rounded-lg bg-white p-3 shadow-[0_12px_36px_#00192166] md:grid-cols-[minmax(0,1fr)_minmax(0,1.035fr)]">
+        <section className="login-brand flex min-w-0 flex-col items-center justify-center rounded-sm border border-[#e1e8e9] bg-[#e8f0f2] px-3 py-5 text-center md:col-start-2 md:row-start-1" aria-labelledby="login-title">
+          <div
+            className="login-logo relative w-full max-w-36 overflow-hidden bg-white"
+            style={{ aspectRatio: logoCrop.width / logoCrop.height }}
+          >
+            <img
+              src={loginTheme}
+              alt="Mother Overseas Systems Ltd."
+              className="absolute h-auto max-w-none"
+              style={{
+                width: `${100 * logoCrop.sourceWidth / logoCrop.width}%`,
+                left: `${-100 * logoCrop.left / logoCrop.width}%`,
+                top: `${-100 * logoCrop.top / logoCrop.height}%`,
+              }}
+            />
           </div>
-          <p className="mt-2 text-sm text-slate-400">
-            Bangladesh-to-GCC International Recruitment & Candidate Dossier System
+          <h1 id="login-title" className="login-title mt-3 font-display text-base font-bold text-[#23262d]">Welcome Back!</h1>
+          <p className="login-subtitle mt-1.5 text-sm text-slate-600">Sign in to your account to continue.</p>
+        </section>
+
+        <section className="login-form-panel flex min-w-0 flex-col justify-center px-3 pb-4 md:col-start-1 md:row-start-1">
+          <p className="login-notice rounded-sm bg-[#f4f6fa] px-4 py-3.5 text-center text-sm leading-5 text-[#272a33]">
+            Access to this application is restricted to authorized personnel only.
           </p>
-        </div>
 
-        <div className="max-w-lg space-y-6">
-          <h1 className="font-display text-4xl font-bold leading-tight tracking-tight text-white [text-wrap:balance]">
-            Centralized worker registry & dual-language Saudi CV studio.
-          </h1>
-          <p className="text-base leading-relaxed text-slate-300">
-            Register verified candidates in Dhaka, safeguard passport and GAMCA compliance records
-            privately, and empower partner Saudi agencies to export separate English or Arabic A4
-            CVs in PDF and PNG.
-          </p>
+          <form onSubmit={handleSubmit} aria-label="Portal sign in" className="login-form mt-5 flex flex-col gap-5 px-1">
+            {error && (
+              <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                {error}
+              </p>
+            )}
 
-          <div className="grid grid-cols-3 gap-6 border-t border-slate-800 pt-6">
             <div>
-              <p className="font-mono-tabular text-2xl font-bold text-white">EN / AR</p>
-              <p className="mt-1 text-xs text-slate-400">Separate single-language A4 CVs</p>
-            </div>
-            <div>
-              <p className="font-mono-tabular text-2xl font-bold text-white">PDF / PNG</p>
-              <p className="mt-1 text-xs text-slate-400">Company-branded print exports</p>
-            </div>
-            <div>
-              <p className="font-mono-tabular text-2xl font-bold text-white">3 Roles</p>
-              <p className="mt-1 text-xs text-slate-400">Admin, Employee & Company access</p>
-            </div>
-          </div>
-        </div>
-
-        <p className="text-xs text-slate-500">
-          Private enterprise portal · Public registration disabled
-        </p>
-      </div>
-
-      {/* Right Sign-In Form */}
-      <div className="flex flex-1 items-center justify-center p-6 sm:p-12">
-        <div className="w-full max-w-md space-y-7">
-          <div>
-            <div className="mb-2 flex items-center gap-2 text-sky-700 lg:hidden">
-              <Building2 className="h-5 w-5" />
-              <span className="font-display text-lg font-bold text-slate-900">Mother Overseas</span>
-            </div>
-            <h2 className="font-display text-2xl font-bold text-slate-900">Portal Sign In</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Sign in with your agency-issued credentials.
-            </p>
-          </div>
-
-          {error && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-            >
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="login-email" className="block text-sm font-medium text-slate-700">
-                Email Address
+              <label htmlFor="login-email" className="block text-sm font-medium text-[#23262d]">
+                Email <span className="text-red-600" aria-hidden="true">*</span>
               </label>
-              <div className="relative mt-1.5">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="login-email"
-                  type="email"
-                  required
-                  autoComplete="username"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@agency.com"
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-600/20"
-                />
-              </div>
+              <input
+                id="login-email"
+                type="email"
+                required
+                autoComplete="username"
+                value={email}
+                onChange={event => setEmail(event.target.value)}
+                placeholder="name@agency.com"
+                className="login-field mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-teal-700 focus:outline-2 focus:outline-offset-1 focus:outline-teal-700"
+              />
             </div>
 
             <div>
-              <label htmlFor="login-password" className="block text-sm font-medium text-slate-700">
-                Password
+              <label htmlFor="login-password" className="block text-sm font-medium text-[#23262d]">
+                Password <span className="text-red-600" aria-hidden="true">*</span>
               </label>
-              <div className="relative mt-1.5">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="login-field relative mt-1.5">
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
                   required
                   autoComplete="current-password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={event => setPassword(event.target.value)}
                   placeholder="Enter your password"
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-10 text-sm text-slate-900 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-600/20"
+                  className="w-full rounded-md border border-slate-300 bg-white py-2 pr-13 pl-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-teal-700 focus:outline-2 focus:outline-offset-1 focus:outline-teal-700"
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
+                  onClick={() => setShowPassword(value => !value)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                  className="login-password-toggle absolute inset-y-px right-px grid w-10 place-items-center rounded-r-[5px] border-l border-slate-200 bg-[#eff0fa] text-slate-800 hover:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-teal-700 max-md:inset-y-0 max-md:min-h-0 max-md:w-11"
                 >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                 </button>
               </div>
+
+              <details className="login-help mt-2 text-right text-sm">
+                <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-sm font-semibold text-teal-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 md:min-h-0">
+                  Forgot password?
+                </summary>
+                <p className="mt-2 text-xs leading-5 text-slate-600">Contact your portal administrator to reset your password.</p>
+              </details>
             </div>
 
             <button
               type="submit"
               disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50"
+              className="login-submit flex w-full items-center justify-center gap-2 rounded-md bg-[#191919] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#303030] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-55"
             >
-              <span>{submitting ? 'Signing in...' : 'Sign In'}</span>
-              <ArrowRight className="h-4 w-4" />
+              <LogIn size={16} aria-hidden="true" />
+              {submitting ? 'Signing in…' : 'Sign In'}
             </button>
           </form>
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

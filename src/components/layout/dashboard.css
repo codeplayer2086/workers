@@ -1,6 +1,8 @@
 .portal-shell {
+  --portal-mobile-nav-height: 0px;
   display: flex;
   min-height: 100vh;
+  overflow-x: clip;
   color: #111e40;
   background: radial-gradient(ellipse at top right, #edf0ff, transparent 60%), #f4f6fd;
 }
@@ -115,12 +117,112 @@
 .portal-top-search input { width: 100%; min-width: 0; padding-right: 6px; outline: none; font-size: 13px; }
 .portal-top-account { margin-left: auto; font-size: 13px; line-height: 1.3; }
 .portal-top-account small { color: #47577b; }
+.portal-mobile-search-toggle { display: none; }
+.portal-drawer { padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
+.portal-bottom-nav { display: none; }
 .portal-main { flex: 1; width: 100%; max-width: 1660px; margin-inline: auto; padding: clamp(14px, 2vw, 28px); }
 .portal-page-title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
 .portal-page-title h1 { color: #0b1e4a; font-size: clamp(1.35rem, 2vw, 1.85rem); font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
 .portal-title-icon { width: 46px; height: 46px; border-radius: 12px; color: #0e5cd5; background: #e3edff; }
 .portal-description { margin-top: 3px; color: #47577b; font-size: 14px; }
 .portal-breadcrumb { margin-bottom: 3px; color: #536587; font-size: 12px; }
+
+@media screen and (max-width: 1023px) {
+  body:has(#portal-drawer) { overflow: hidden; }
+  .portal-shell { --portal-mobile-nav-height: calc(4rem + env(safe-area-inset-bottom)); }
+  .portal-topbar {
+    padding-left: max(clamp(12px, 2vw, 28px), env(safe-area-inset-left));
+    padding-right: max(clamp(12px, 2vw, 28px), env(safe-area-inset-right));
+  }
+  .portal-main { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  .portal-bottom-nav {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    min-height: var(--portal-mobile-nav-height);
+    padding: 5px max(5px, env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left));
+    border-top: 1px solid #d6e1f6;
+    background: #fff;
+    box-shadow: 0 -4px 14px #0c244e12;
+  }
+  .portal-bottom-nav :is(a, button) {
+    display: flex;
+    min-width: 0;
+    min-height: 44px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border-radius: 8px;
+    color: #34476c;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.15;
+    text-align: center;
+  }
+  .portal-bottom-nav [aria-current='page'], .portal-bottom-nav [aria-expanded='true'] {
+    background: #174fae;
+    color: #fff;
+  }
+}
+
+@media screen and (max-width: 639px) {
+  .portal-topbar {
+    flex-wrap: wrap;
+    padding-top: calc(6px + env(safe-area-inset-top));
+    padding-bottom: 6px;
+  }
+  .portal-topbar .portal-menu-button, .portal-top-account { min-width: 44px; min-height: 44px; }
+  .portal-mobile-search-toggle { display: grid; }
+  .portal-top-search {
+    display: none;
+    order: 1;
+    flex: 1 0 100%;
+    max-width: none;
+  }
+  .portal-top-search[data-expanded='true'] { display: flex; }
+  .portal-page-actions { width: 100%; min-width: 0; }
+  .portal-page-actions > :is(a, button) { width: 100%; min-height: 44px; }
+  .portal-page-actions :is(a, button) { min-height: 44px; }
+  .portal-page-actions > div { flex-wrap: wrap; }
+
+  body:has(.portal-sheet-overlay) { overflow: hidden; }
+  .portal-sheet-overlay { padding: 0; }
+  .portal-sheet-panel {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    padding: env(safe-area-inset-top) 0 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+  }
+  .portal-sheet-form { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+  .portal-sheet-heading { flex: none; padding: .75rem 1rem; overflow-wrap: anywhere; }
+  .portal-sheet-body {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    overflow-wrap: anywhere;
+    padding: 1rem;
+  }
+  .portal-sheet-footer {
+    flex: none;
+    margin: 0;
+    padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom));
+    border-top: 1px solid #e2e8f0;
+    background: #fff;
+  }
+}
 
 .portal-panel {
   min-width: 0;

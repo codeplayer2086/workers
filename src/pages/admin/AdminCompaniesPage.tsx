@@ -389,11 +389,8 @@ export function AdminCompaniesPage() {
 
           {/* Fixed Company CV Template Editor (8 cols) */}
           <div className="lg:col-span-8">
-            {selectedCompany && tpl ? (
-              <form
-                onSubmit={handleSaveTemplate}
-                className="space-y-6 rounded-xl border border-slate-200 bg-white p-6"
-              >
+            {selectedCompany ? (
+              <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-6">
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
                   <div className="flex items-center gap-3">
                     {selectedCompany.logoPath && (
@@ -433,6 +430,7 @@ export function AdminCompaniesPage() {
                 <CompanyAccountSettings key={`account-${selectedCompany.id}`} company={selectedCompany} />
                 <CompanyHeaderUpload key={selectedCompany.id} company={selectedCompany} onUploaded={cvHeaderPath => setCompanies(prev => prev.map(c => c.id === selectedCompany.id ? { ...c, cvHeaderPath } : c))} />
 
+                {tpl ? <form onSubmit={handleSaveTemplate} className="space-y-6">
                 {/* Color Palette */}
                 <div>
                   <h3 className="flex items-center gap-2 text-xs font-semibold text-slate-700">
@@ -595,7 +593,8 @@ export function AdminCompaniesPage() {
                     {savingTpl ? 'Saving Template...' : 'Save Company CV Template'}
                   </button>
                 </div>
-              </form>
+                </form> : <p className="text-sm text-slate-500">No CV template is configured for this company.</p>}
+              </div>
             ) : (
               <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
                 Select an international company to customize its CV template.
@@ -607,26 +606,26 @@ export function AdminCompaniesPage() {
 
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          className="portal-sheet-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-company-dialog-title"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+          <div className="portal-sheet-panel w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
             <h3
               id="delete-company-dialog-title"
-              className="font-display text-base font-bold text-slate-900"
+              className="portal-sheet-heading font-display text-base font-bold text-slate-900"
             >
               Delete {deleteTarget.nameEn}?
             </h3>
-            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+            <p className="portal-sheet-body text-xs leading-relaxed text-slate-600 sm:mt-2">
               This permanently removes this partner company and its CV branding template.{' '}
               {(deleteTarget.agentCount ?? 0) > 0
                 ? `${deleteTarget.agentCount} linked company account(s) will also be removed. `
                 : ''}
               Registered workers will stay safely in the central directory.
             </p>
-            <div className="mt-5 flex justify-end gap-3">
+            <div className="portal-sheet-footer flex flex-wrap justify-end gap-3 sm:mt-5">
               <button
                 type="button"
                 disabled={deletingCompany}

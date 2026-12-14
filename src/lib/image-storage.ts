@@ -17,10 +17,8 @@ const BUCKET_DIRS: Record<PrivateFileBucket, string> = {
   'local-agent-portraits': path.join(PRIVATE_ROOT, 'local-agent-portraits'),
 };
 
-export function ensurePrivateStorageDirs(): void {
-  for (const dir of Object.values(BUCKET_DIRS)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+export async function ensurePrivateStorageDirs(): Promise<void> {
+  await Promise.all(Object.values(BUCKET_DIRS).map(dir => fs.promises.mkdir(dir, { recursive: true })));
 }
 
 export function resolvePrivateFilePath(bucket: PrivateFileBucket, filename: string): string | null {
@@ -39,7 +37,7 @@ export async function saveOptimizedPhoto(
   bucket: 'face' | 'full' | 'logos' | 'local-agent-portraits',
   prefix: string
 ): Promise<string> {
-  ensurePrivateStorageDirs();
+  await fs.promises.mkdir(BUCKET_DIRS[bucket], { recursive: true });
   const dimensions =
     bucket === 'logos'
       ? { width: 420, height: 420 }
@@ -67,17 +65,17 @@ export async function saveOptimizedPhoto(
   return `/api/files/${bucket}/${filename}`;
 }
 
-export function savePrivateDocumentFile(buffer: Buffer, originalName: string): {
+export async function savePrivateDocumentFile(buffer: Buffer, originalName: string): Promise<{
   filePath: string;
   safeOriginalName: string;
-} {
-  ensurePrivateStorageDirs();
+}> {
+  await fs.promises.mkdir(BUCKET_DIRS.docs, { recursive: true });
   const ext = path.extname(originalName).toLowerCase() || '.pdf';
   const allowedExts = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];
   const finalExt = allowedExts.includes(ext) ? ext : '.bin';
   const storedName = `doc_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${finalExt}`;
   const destPath = path.join(BUCKET_DIRS.docs, storedName);
-  fs.writeFileSync(destPath, buffer);
+  await fs.promises.writeFile(destPath, buffer);
   return {
     filePath: `/api/files/docs/${storedName}`,
     safeOriginalName: path.basename(originalName),
@@ -85,7 +83,7 @@ export function savePrivateDocumentFile(buffer: Buffer, originalName: string): {
 }
 
 export async function ensureSeedAssetsInPrivateStorage(): Promise<void> {
-  ensurePrivateStorageDirs();
+  await ensurePrivateStorageDirs();
   const seedAssets: Array<{
     sourceRel: string;
     bucket: 'face' | 'full' | 'logos';

@@ -20,7 +20,7 @@ import { useAuth } from '../../context/AuthContext';
 import { AgentCustomerForm, type SavedAgentCustomer } from '../../components/common/AgentCustomerForm';
 import { SendCvWhatsAppModal } from '../../components/cv/SendCvWhatsAppModal';
 import { apiFetch } from '../../lib/api';
-import { formatNormalizedPhoneDisplay } from '../../lib/whatsapp-utils';
+import { canReceiveWhatsAppCv, formatNormalizedPhoneDisplay, type WhatsAppDispatchStatus } from '../../lib/whatsapp-utils';
 import type { AgentCustomerItem } from '../../types/portal';
 
 type StatusFilter = 'ALL' | 'VERIFIED' | 'NOT_REGISTERED' | 'UNVERIFIED';
@@ -30,7 +30,9 @@ export function AgentCustomersPage() {
   const isStaff = user?.role === 'ADMIN' || user?.role === 'EMPLOYEE';
   const { t, isAr } = useCompanyLocale();
   const [customers, setCustomers] = useState<AgentCustomerItem[]>([]);
-  const [gatewayConfigured, setGatewayConfigured] = useState(true);
+  const [gateway, setGateway] = useState<WhatsAppDispatchStatus | null>(null);
+  const canVerifyNumbers = gateway?.canVerifyNumbers === true;
+  const requiresVerification = gateway?.provider === 'gateway';
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -60,11 +62,11 @@ export function AgentCustomersPage() {
     setLoadError(null);
     try {
       const res = await apiFetch<{
-        gateway: { configured: boolean };
+        gateway: WhatsAppDispatchStatus;
         customers: AgentCustomerItem[];
       }>('/api/whatsapp/customers');
       setCustomers(res.customers);
-      setGatewayConfigured(res.gateway.configured);
+      setGateway(res.gateway);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load customer directory');
     } finally {
@@ -191,7 +193,7 @@ export function AgentCustomersPage() {
       }
     >
       <div className="space-y-6">
-        {!gatewayConfigured && (
+        {gateway?.provider === 'direct' && (
           <div
             role="status"
             className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3.5 text-xs text-amber-950"
@@ -300,7 +302,7 @@ export function AgentCustomersPage() {
             </div>
           )}
 
-          <AgentCustomerForm
+          <AgentCustomerForm canVerifyNumbers={canVerifyNumbers}
             onSubmitStart={() => { setActionFeedback(null); setLastVerificationBanner(null); }}
             onSaved={handleCustomerSaved}
           />
@@ -380,7 +382,7 @@ export function AgentCustomersPage() {
           ) : filteredCustomers.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">
               {customers.length === 0
-                ? t("No householders added yet. Use the form above to add and verify your first customer.")
+                ? t("No householders added yet.")
                 : t("No householders match your search or status filter.")}
             </div>
           ) : (
@@ -389,38 +391,36 @@ export function AgentCustomersPage() {
               <div className="divide-y divide-slate-100 md:hidden">
                 {filteredCustomers.map((customer) => {
                   const sentCount = customer.shareLogs.filter((l) => l.status === 'SENT').length;
-                  const canSend = gatewayConfigured
-                    ? customer.whatsappStatus === 'VERIFIED'
-                    : customer.whatsappStatus !== 'NOT_REGISTERED';
+                  const canSend = canReceiveWhatsAppCv(customer.whatsappStatus, requiresVerification);
                   return (
                     <div key={customer.id} className="space-y-3 p-4 text-xs">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-semibold text-slate-900">{customer.fullName}</p>
-                          <p className="mt-0.5 font-mono-tabular text-slate-700">
+                          <p className="[overflow-wrap:anywhere] text-sm font-semibold text-slate-900">{customer.fullName}</p>
+                          <p className="mt-0.5 break-all font-mono-tabular text-sm text-slate-700">
                             {formatNormalizedPhoneDisplay(
                               customer.countryCode,
                               customer.phoneNumber
                             )}
                           </p>
                           {customer.notes && (
-                            <p className="mt-1 text-[11px] text-slate-500">{customer.notes}</p>
+                            <p className="mt-1 text-sm text-slate-500 [overflow-wrap:anywhere]">{customer.notes}</p>
                           )}
                         </div>
                         <span className="shrink-0 font-mono-tabular text-[11px] font-semibold text-slate-600">
-                          {sentCount} sent
+                          {t("CVs Sent")}: {sentCount}
                         </span>
                       </div>
 
                       <div className="flex items-center justify-between gap-2">
                         {customer.whatsappStatus === 'VERIFIED' ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
                             <CheckCircle2 className="h-3.5 w-3.5" />{t("Verified on WhatsApp")}</span>
                         ) : customer.whatsappStatus === 'NOT_REGISTERED' ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-red-700">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 font-semibold text-red-800">
                             <XCircle className="h-3.5 w-3.5" />{t("Not Registered")}</span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
                             <AlertCircle className="h-3.5 w-3.5" />{t("Unverified")}</span>
                         )}
                       </div>
@@ -448,13 +448,13 @@ export function AgentCustomersPage() {
 
                         <button
                           type="button"
-                          disabled={!gatewayConfigured || verifyingId === customer.id}
+                          disabled={!canVerifyNumbers || verifyingId === customer.id}
                           onClick={() => handleReverify(customer)}
                           aria-label={`Re-verify ${customer.fullName}`}
                           title={
-                            gatewayConfigured
+                            canVerifyNumbers
                               ? t("Verify number on central WhatsApp")
-                              : t("Central WhatsApp gateway is offline")
+                              : t("WhatsApp number lookup is unavailable")
                           }
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                         >
@@ -496,9 +496,7 @@ export function AgentCustomersPage() {
                   <tbody className="divide-y divide-slate-100">
                     {filteredCustomers.map((customer) => {
                       const sentCount = customer.shareLogs.filter((l) => l.status === 'SENT').length;
-                      const canSend = gatewayConfigured
-                        ? customer.whatsappStatus === 'VERIFIED'
-                        : customer.whatsappStatus !== 'NOT_REGISTERED';
+                      const canSend = canReceiveWhatsAppCv(customer.whatsappStatus, requiresVerification);
                       return (
                         <tr key={customer.id} className="hover:bg-slate-50/70">
                           <td className="px-6 py-3.5 align-top">
@@ -554,13 +552,13 @@ export function AgentCustomersPage() {
 
                               <button
                                 type="button"
-                                disabled={!gatewayConfigured || verifyingId === customer.id}
+                                disabled={!canVerifyNumbers || verifyingId === customer.id}
                                 onClick={() => handleReverify(customer)}
                                 aria-label={`Re-verify ${customer.fullName}`}
                                 title={
-                                  gatewayConfigured
+                                  canVerifyNumbers
                                     ? t("Verify number on central WhatsApp")
-                                    : t("Central WhatsApp gateway is offline")
+                                    : t("WhatsApp number lookup is unavailable")
                                 }
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                               >
@@ -685,9 +683,7 @@ export function AgentCustomersPage() {
               <button
                 type="button"
                 disabled={
-                  gatewayConfigured
-                    ? historyCustomer.whatsappStatus !== 'VERIFIED'
-                    : historyCustomer.whatsappStatus === 'NOT_REGISTERED'
+                  !canReceiveWhatsAppCv(historyCustomer.whatsappStatus, requiresVerification)
                 }
                 onClick={() => {
                   const id = historyCustomer.id;

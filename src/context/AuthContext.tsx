@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, clearApiCache, setAuthToken } from '../lib/api';
+import { clearPrivateFileCache } from '../lib/private-file';
 import type { Company, CompanyCvTemplate, PortalUser } from '../types/portal';
 
 interface AuthSessionResponse {
@@ -28,26 +29,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [template, setTemplate] = useState<CompanyCvTemplate | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refreshSession = async () => {
+  const activeSessionAccess = useRef<string | null>(null);
+  const updateSessionUser = useCallback((next: PortalUser | null) => {
+    const access = next ? JSON.stringify([next.id, next.role, next.permissions ?? null]) : null;
+    if (activeSessionAccess.current !== access) {
+      clearPrivateFileCache();
+      clearApiCache();
+      activeSessionAccess.current = access;
+    }
+    setUser(next);
+  }, []);
+
+  const refreshSession = useCallback(async () => {
     try {
       const data = await apiFetch<AuthSessionResponse>('/api/auth/me', { cache: 'no-store' });
-      setUser(data.user);
+      updateSessionUser(data.user);
       setCompany(data.company);
       setTemplate(data.template);
     } catch {
-      setUser(null);
+      updateSessionUser(null);
       setCompany(null);
       setTemplate(null);
     } finally {
       setLoading(false);
     }
-  };
+  }, [updateSessionUser]);
 
   useEffect(() => {
     void refreshSession();
-  }, []);
+  }, [refreshSession]);
 
-  const loginWithCredentials = async (email: string, password: string): Promise<PortalUser> => {
+  const loginWithCredentials = useCallback(async (email: string, password: string): Promise<PortalUser> => {
     clearApiCache();
     const data = await apiFetch<AuthSessionResponse>('/api/auth/login', {
       method: 'POST',
@@ -56,13 +68,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (data.token) {
       setAuthToken(data.token);
     }
-    setUser(data.user);
+    updateSessionUser(data.user);
     setCompany(data.company);
     setTemplate(data.template);
     return data.user;
-  };
+  }, [updateSessionUser]);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -70,12 +82,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setAuthToken(null);
     clearApiCache();
-    setUser(null);
+    clearPrivateFileCache();
+    updateSessionUser(null);
     setCompany(null);
     setTemplate(null);
-  };
+  }, [updateSessionUser]);
 
-  const logoutAll = async () => {
+  const logoutAll = useCallback(async () => {
     try {
       await apiFetch('/api/auth/logout-all', { method: 'POST' });
     } catch {
@@ -83,27 +96,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setAuthToken(null);
     clearApiCache();
-    setUser(null);
+    clearPrivateFileCache();
+    updateSessionUser(null);
     setCompany(null);
     setTemplate(null);
-  };
+  }, [updateSessionUser]);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        company,
-        template,
-        loading,
-        loginWithCredentials,
-        logout,
-        logoutAll,
-        refreshSession,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+  const value = useMemo(() => ({
+    user, company, template, loading, loginWithCredentials, logout, logoutAll, refreshSession,
+  }), [user, company, template, loading, loginWithCredentials, logout, logoutAll, refreshSession]);
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

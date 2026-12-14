@@ -24,6 +24,32 @@ export function getAuthToken(): string | null {
   return memoryToken;
 }
 
+export function getCachedApiResponse<T>(url: string): T | undefined {
+  return getResponseCache.get(`${memoryToken || 'cookie'}::${url}`) as T | undefined;
+}
+
+const writeDependencies: { write: RegExp; read: RegExp }[] = [
+  {
+    write: /^\/api\/(workers|worker-workspace|worker-approvals|contract-settings)(?:\/|$)/,
+    read: /^\/api\/(workers|worker-workspace|worker-approvals|contract-settings|candidates|company-placements|admin\/overview|employee|agent\/overview)(?:\/|$)/,
+  },
+  {
+    write: /^\/api\/cash-flow(?:\/|$)/,
+    read: /^\/api\/(cash-flow|worker-workspace|admin\/overview|employee\/activities)(?:\/|$)/,
+  },
+];
+
+function invalidateAfterWrite(url: string) {
+  const path = url.split('?')[0];
+  const dependency = writeDependencies.find(item => item.write.test(path));
+  if (!dependency) { clearApiCache(); return; }
+  const invalid = (key: string) => dependency.read.test(key.slice(key.indexOf('::') + 2).split('?')[0]);
+  getResponseCache.deleteWhere(invalid);
+  for (const key of inflightGetRequests.keys()) {
+    if (invalid(key)) inflightGetRequests.delete(key);
+  }
+}
+
 async function executeFetch<T>(url: string, options: RequestInit): Promise<T> {
   const headers = new Headers(options.headers || {});
   headers.set('X-Requested-With', 'portal');
@@ -76,13 +102,12 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   const isCacheableGet =
     method === 'GET' &&
     options.cache !== 'no-store' &&
-    options.cache !== 'reload' &&
     !options.signal;
 
   if (isCacheableGet) {
     const cacheKey = `${memoryToken || 'cookie'}::${url}`;
     const cached = getResponseCache.get(cacheKey);
-    if (cached !== undefined) {
+    if (cached !== undefined && options.cache !== 'reload') {
       return cached as T;
     }
 
@@ -93,11 +118,11 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
 
     const task = executeFetch<T>(url, options)
       .then((data) => {
-        getResponseCache.set(cacheKey, data);
+        if (inflightGetRequests.get(cacheKey) === task) getResponseCache.set(cacheKey, data);
         return data;
       })
       .finally(() => {
-        inflightGetRequests.delete(cacheKey);
+        if (inflightGetRequests.get(cacheKey) === task) inflightGetRequests.delete(cacheKey);
       });
 
     inflightGetRequests.set(cacheKey, task);
@@ -106,7 +131,7 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
 
   const result = await executeFetch<T>(url, options);
   if (method !== 'GET' && method !== 'HEAD') {
-    clearApiCache();
+    invalidateAfterWrite(url);
   }
   return result;
 }

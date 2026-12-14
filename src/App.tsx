@@ -1,10 +1,12 @@
+import { hasEmployeePermission, type EmployeePermission } from './lib/employee-permissions';
 import { CompanyLocaleProvider } from './context/CompanyLocaleContext';
-import { ContractLifecyclePage } from './pages/employee/ContractLifecyclePage';
+import { DashboardLayout } from './components/layout/DashboardShell';
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import type { UserRole } from './lib/validation';
 
+const ContractLifecyclePage = lazy(() => import('./pages/employee/ContractLifecyclePage').then(m => ({ default: m.ContractLifecyclePage })));
 const WorkerOperationsPage = lazy(() => import('./pages/employee/WorkerOperationsPage').then(m => ({ default: m.WorkerOperationsPage })));
 const WorkerWorkspacePage = lazy(() => import('./pages/employee/WorkerWorkspacePage').then(m => ({ default: m.WorkerWorkspacePage })));
 const CompanyPlacementsPage = lazy(() => import('./pages/agent/CompanyPlacementsPage').then(m => ({ default: m.CompanyPlacementsPage })));
@@ -105,6 +107,20 @@ function RequireRole({
   return children;
 }
 
+function RequireStaffPermission({ permission, allowCompany = false, children }: {
+  permission: EmployeePermission;
+  allowCompany?: boolean;
+  children: React.ReactElement;
+}) {
+  const { user } = useAuth();
+  return (
+    <RequireRole roles={allowCompany ? ['ADMIN', 'EMPLOYEE', 'COMPANY'] : ['ADMIN', 'EMPLOYEE']}>
+      {user?.role === 'EMPLOYEE' && !hasEmployeePermission(user, permission)
+        ? <Navigate to="/employee" replace /> : children}
+    </RequireRole>
+  );
+}
+
 function RequireSuperAdmin({ children }: { children: React.ReactElement }) {
   const { user, loading } = useAuth();
   if (loading) {
@@ -129,6 +145,7 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/" element={<HomeRedirect />} />
 
+          <Route element={<DashboardLayout />}>
           {/* Admin Routes */}
           <Route
             path="/admin"
@@ -199,9 +216,9 @@ export default function App() {
           <Route
             path="/employee/workers/new"
             element={
-              <RequireRole roles={['ADMIN', 'EMPLOYEE']}>
+              <RequireStaffPermission permission="workers.edit">
                 <WorkerNewPage />
-              </RequireRole>
+              </RequireStaffPermission>
             }
           />
           <Route
@@ -214,9 +231,9 @@ export default function App() {
           />
 
           <Route path="/employee/workers/:id" element={<RequireRole roles={['ADMIN','EMPLOYEE']}><WorkerWorkspacePage /></RequireRole>} />
-          <Route path="/employee/contracts" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><ContractLifecyclePage /></RequireRole>} />
-          <Route path="/cash-flow" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><CashFlowPage /></RequireRole>} />
-          <Route path="/agent-list/*" element={<RequireRole roles={['ADMIN', 'EMPLOYEE']}><AgentListPage /></RequireRole>} />
+          <Route path="/employee/contracts" element={<RequireStaffPermission permission="contracts.manage"><ContractLifecyclePage /></RequireStaffPermission>} />
+          <Route path="/cash-flow" element={<RequireStaffPermission permission="cash_flow.access"><CashFlowPage /></RequireStaffPermission>} />
+          <Route path="/agent-list/*" element={<RequireStaffPermission permission="local_agents.manage"><AgentListPage /></RequireStaffPermission>} />
 
           <Route path="/agent/placements" element={<RequireRole roles={['COMPANY']}><CompanyPlacementsPage /></RequireRole>} />
           {/* Agent Candidate Portal & CV Engine Routes */}
@@ -239,33 +256,33 @@ export default function App() {
           <Route
             path="/agent/candidates/:id"
             element={
-              <RequireRole roles={['COMPANY', 'ADMIN', 'EMPLOYEE']}>
+              <RequireStaffPermission permission="cv.export_send" allowCompany>
                 <AgentCandidateDetailPage />
-              </RequireRole>
+              </RequireStaffPermission>
             }
           />
           <Route
             path="/agent/send-cv"
             element={
-              <RequireRole roles={['COMPANY', 'ADMIN', 'EMPLOYEE']}>
+              <RequireStaffPermission permission="cv.export_send" allowCompany>
                 <AgentSendCvPage />
-              </RequireRole>
+              </RequireStaffPermission>
             }
           />
           <Route
             path="/agent/customers"
             element={
-              <RequireRole roles={['COMPANY', 'ADMIN', 'EMPLOYEE']}>
+              <RequireStaffPermission permission="customers.manage" allowCompany>
                 <AgentCustomersPage />
-              </RequireRole>
+              </RequireStaffPermission>
             }
           />
           <Route
             path="/dashboard/agent/customers"
             element={
-              <RequireRole roles={['COMPANY', 'ADMIN', 'EMPLOYEE']}>
+              <RequireStaffPermission permission="customers.manage" allowCompany>
                 <AgentCustomersPage />
-              </RequireRole>
+              </RequireStaffPermission>
             }
           />
 
@@ -278,6 +295,7 @@ export default function App() {
             }
           />
 
+          </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>

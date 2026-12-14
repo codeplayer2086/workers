@@ -1,3 +1,4 @@
+import { EMPLOYEE_PERMISSIONS } from './employee-permissions.ts';
 import { z } from 'zod';
 
 export const userRoleSchema = z.enum(['ADMIN', 'EMPLOYEE', 'COMPANY']);
@@ -96,8 +97,11 @@ export const companyCreateSchema = companyDetailsSchema.extend({
   if (error) ctx.addIssue({ code: 'custom', path: ['password'], message: error });
 });
 
+export const employeePermissionArraySchema = z.array(z.enum(EMPLOYEE_PERMISSIONS));
+
 export const createEmployeeSchema = z
   .object({
+    permissions: employeePermissionArraySchema.optional(),
     fullName: z.string().trim().min(2, 'Employee name is required'),
     email: z.string().trim().email('Valid email address is required'),
     password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
@@ -244,11 +248,12 @@ export const sendCvWhatsAppSchema = z.object({
   companyId: z.string().trim().min(1).max(64).optional().nullable(),
   customerIds: z
     .array(z.string().trim().min(1))
-    .min(1, 'Select at least one verified householder recipient')
+    .min(1, 'Select at least one householder recipient')
     .max(25, 'You can send to at most 25 recipients per batch'),
   language: z.enum(['EN', 'AR']),
   format: z.enum(['PDF', 'PNG']),
   caption: z.string().trim().max(1000).optional().nullable(),
+  recipientOptInConfirmed: z.boolean().optional(),
   fileBase64: z.string().min(20, 'Generated CV file data is required'),
   fileName: z.string().trim().min(3, 'CV filename is required').max(180),
 });

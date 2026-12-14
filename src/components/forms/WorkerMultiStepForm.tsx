@@ -65,7 +65,9 @@ export function WorkerMultiStepForm({
   saveLabel = 'Save profile',
   requirePassportImage = false,
   passportScan,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   saveOnly?: boolean;
   saveLabel?: string;
   requirePassportImage?: boolean;
@@ -79,7 +81,7 @@ export function WorkerMultiStepForm({
     photos: { faceFile: File | null; fullBodyFile: File | null; passportImage?: File | null }
   ) => Promise<void>;
 }) {
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(readOnly);
   const [translating, setTranslating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -194,6 +196,7 @@ export function WorkerMultiStepForm({
   };
 
   const handleSave = async (targetStatus: WorkerStatus) => {
+    if (readOnly) return;
     setFormError(null);
     if (!form.fullNameEn.trim()) {
       setFormError('Full Name (English) is required.');
@@ -226,7 +229,7 @@ export function WorkerMultiStepForm({
   };
 
   return (
-    <div className="space-y-6">
+    <fieldset disabled={readOnly} className="min-w-0 space-y-6">
       {formError && (
         <div
           role="alert"
@@ -238,7 +241,7 @@ export function WorkerMultiStepForm({
 
       <section aria-label="Passport" className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
         <h2 className="font-display text-base font-semibold text-slate-900">Passport</h2>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3" onChangeCapture={() => onDirtyChange?.(true)}>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3" onChangeCapture={() => onDirtyChange?.(true)}>
           <div>
             <label htmlFor="wkr-passport" className="block text-xs font-medium text-slate-700">
               Passport No. *
@@ -313,7 +316,7 @@ export function WorkerMultiStepForm({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {/* Personal / Face Photo */}
             <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
               <div className="h-24 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
@@ -380,7 +383,7 @@ export function WorkerMultiStepForm({
             CV Information
           </h2>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
             <div>
               <label htmlFor="wkr-name-en" className="block text-xs font-medium text-slate-700">
                 Full Name (English) *
@@ -656,7 +659,7 @@ export function WorkerMultiStepForm({
               return (
                 <div key={skill.key}>
                   <span className="block text-xs font-medium text-slate-700">{skill.en}</span>
-                  <div className="mt-1.5 grid grid-cols-3 gap-2">
+                  <div role="group" aria-label={skill.en} className="mt-1.5 grid grid-cols-3 gap-1 md:gap-2">
                     {(
                       [
                         { value: 'YES', label: 'Yes' },
@@ -666,7 +669,7 @@ export function WorkerMultiStepForm({
                     ).map((opt) => (
                       <button
                         key={opt.value}
-                        type="button"
+                        type="button" aria-pressed={current === opt.value}
                         onClick={() =>
                           setForm({
                             ...form,
@@ -683,7 +686,7 @@ export function WorkerMultiStepForm({
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        {opt.label}
+                        {opt.value === 'WILLING' ? <><span className="md:hidden">Willing</span><span className="hidden md:inline">{opt.label}</span></> : opt.label}
                       </button>
                     ))}
                   </div>
@@ -767,7 +770,7 @@ export function WorkerMultiStepForm({
           ) : (
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full text-left text-xs">
-                <thead>
+                <thead className="hidden md:table-header-group">
                   <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                     <th className="w-12 px-3 py-2.5">#</th>
                     <th className="px-3 py-2.5">Country</th>
@@ -775,11 +778,12 @@ export function WorkerMultiStepForm({
                     <th className="w-14 px-3 py-2.5 text-right">Remove</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="block divide-y divide-slate-100 md:table-row-group">
                   {form.previousCountries.map((entry, idx) => (
-                    <tr key={idx}>
-                      <td className="px-3 py-2 font-mono-tabular text-slate-500">{idx + 1}.</td>
-                      <td className="px-3 py-2">
+                    <tr key={idx} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 p-3 md:table-row md:p-0">
+                      <td className="hidden px-3 py-2 font-mono-tabular text-slate-500 md:table-cell">{idx + 1}.</td>
+                      <td className="col-span-2 min-w-0 md:px-3 md:py-2">
+                        <span className="mb-1 block text-xs text-slate-600 md:hidden">Country {idx + 1}</span>
                         <select
                           aria-label={`Previous country ${idx + 1}`}
                           value={entry.countryCode}
@@ -797,7 +801,8 @@ export function WorkerMultiStepForm({
                           ))}
                         </select>
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="min-w-0 md:px-3 md:py-2">
+                        <span className="mb-1 block text-xs text-slate-600 md:hidden">Years worked</span>
                         <input
                           type="number"
                           aria-label={`Years in country ${idx + 1}`}
@@ -812,7 +817,7 @@ export function WorkerMultiStepForm({
                           className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                         />
                       </td>
-                      <td className="px-3 py-2 text-right">
+                      <td className="text-right md:px-3 md:py-2">
                         <button
                           type="button"
                           onClick={() =>
@@ -822,7 +827,7 @@ export function WorkerMultiStepForm({
                             })
                           }
                           aria-label="Remove country"
-                          className="rounded p-1.5 text-slate-400 hover:text-red-600"
+                          className="min-w-11 rounded p-1.5 text-slate-400 hover:text-red-600 md:min-w-0"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -868,7 +873,7 @@ export function WorkerMultiStepForm({
 
           {showAdvanced && (
             <div className="mt-4 space-y-5 pt-2">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
                 <div>
                   <label htmlFor="wkr-border" className="block text-xs font-medium text-slate-700">
                     KSA Border Number (Returnees)
@@ -944,7 +949,7 @@ export function WorkerMultiStepForm({
                   </button>
                 </div>
 
-                <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-medium text-slate-700">
                       Full Name (Arabic)
@@ -991,7 +996,7 @@ export function WorkerMultiStepForm({
         </section>
 
         {/* Primary Action Bar */}
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-5">
+        {!readOnly && <div className="max-md:sticky max-md:bottom-[var(--portal-mobile-nav-height)] max-md:z-20 max-md:bg-white max-md:py-2 max-md:[&>button]:w-full flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-5">
           {saveOnly ? <button type="button" disabled={submitting} onClick={() => handleSave('DRAFT')} className="rounded-lg bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{submitting ? 'Saving…' : saveLabel}</button> : <>
           {initialWorker?.status === 'REJECTED' && (
             <button
@@ -1021,8 +1026,8 @@ export function WorkerMultiStepForm({
             <span>{submitting ? 'Saving...' : approvalWorkflow ? 'Save & Submit for Review' : 'Save & Publish'}</span>
           </button>
           </>}
-        </div>
+        </div>}
       </div>
-    </div>
+    </fieldset>
   );
 }

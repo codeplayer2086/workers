@@ -76,13 +76,14 @@ test('worker routes enforce role gates and archive workers without deleting thei
  const original=process.env.SESSION_SECRET;process.env.SESSION_SECRET='worker-workspace-role-test-0123456789abcdef0123456789';
  const routes=new Map<string,any[]>();const app:any={get:(p:string,...h:any[])=>routes.set('GET '+p,h),post:(p:string,...h:any[])=>routes.set('POST '+p,h),delete:(p:string,...h:any[])=>routes.set('DELETE '+p,h),use:(p:string,...h:any[])=>routes.set('USE '+p,h)};
  installWorkerOperations(app);
- async function call(key:string,role:string|null,body:any={},path='/',query={}){
+ async function invoke(key:string,role:string|null,body:any={},path='/',query={},method?:string){
   const actor:any={id:'test_'+role,fullName:'Staff',email:'staff@example.invalid',role,isActive:true,isSuperAdmin:false,companyId:role==='COMPANY'?'company1':null,tokenVersion:0};if(role)primeUserAuthCache(actor);
   const routeMethod = key.split(' ')[0];
-  const req:any={headers:role?{authorization:`Bearer ${signSessionToken(actor.id,role as any,0)}`}:{},cookies:{},params:{id:'worker1'},query,path,method:routeMethod==='USE'?'POST':routeMethod,body};
+  const req:any={headers:role?{authorization:`Bearer ${signSessionToken(actor.id,role as any,0)}`}:{},cookies:{},params:{id:'worker1'},query,path,method:method ?? (routeMethod==='USE'?'POST':routeMethod),body};
   const res:any={statusCode:200,body:null,status(c:number){this.statusCode=c;return this;},json(v:any){this.body=v;return this;},end(){}};
-  for(const handler of routes.get(key)!){let next=false;await handler(req,res,(error:any)=>{assert.ifError(error);next=true;});if(!next)break;}return res.statusCode;
+  for(const handler of routes.get(key)!){let next=false;await handler(req,res,(error:any)=>{assert.ifError(error);next=true;});if(!next)break;}return res;
  }
+ const call = async (...args: Parameters<typeof invoke>) => (await invoke(...args)).statusCode;
  const originalGetConnection = pool.getConnection;
  try{
   assert.equal(await call('GET /api/worker-workspace',null),401);
@@ -91,6 +92,60 @@ test('worker routes enforce role gates and archive workers without deleting thei
   assert.equal(await call('POST /api/worker-workspace/:id/status','EMPLOYEE',{action:'success'}),400);
   assert.equal(await call('POST /api/worker-workspace/:id/requests','COMPANY'),403);
   assert.equal(await call('USE /api','COMPANY',{},'/workers/w1/video'),403);
+  const originalQuery = pool.query;
+  const queries: string[] = [];
+  pool.query = (async (sql: string, parameters: string[]) => {
+    queries.push(sql);
+    if (sql.includes('visible_profile')) {
+      assert.ok(sql.includes('AND o.worker_id=?'));
+      assert.deepEqual(parameters, ['company1', 'company1', 'worker1']);
+      return [[], []];
+    }
+    assert.match(sql, /WHERE id=\? AND worker_id=\? AND company_id=\?/);
+    assert.deepEqual(parameters, ['placement1', 'worker1', 'company1']);
+    return [[], []];
+  }) as unknown as typeof pool.query;
+  try {
+    assert.equal(await call('USE /api', 'COMPANY', {}, '/CANDIDATES/worker1/'), 404);
+    assert.equal(await call('USE /api', 'COMPANY', {}, '/candidates/worker1', { placement: 'placement1' }), 404);
+    assert.equal(queries.length, 2);
+  } finally {
+    pool.query = originalQuery;
+  }
+  const catalogProfiles = [
+    { id: 'with-dob', dateOfBirth: new Date(Date.now() - 32.5 * 31_557_600_000).toISOString(), phoneNumber: 'private' },
+    { id: 'no-dob', dateOfBirth: null },
+    { id: 'invalid-dob', dateOfBirth: 'invalid' },
+    { id: 'with-age', age: 37 },
+  ];
+  pool.query = (async (sql: string, parameters: unknown[]) => {
+    if (sql.startsWith('SELECT o.approved_profile')) {
+      assert.match(sql, /o\.archived=FALSE AND o\.published=TRUE AND o\.current_placement_id IS NULL/);
+      assert.deepEqual(parameters, [25, 25]);
+      return [catalogProfiles.map(profile => ({ approved_profile: JSON.stringify(profile) }))];
+    }
+    if (sql.startsWith('SELECT COUNT(*) AS total FROM worker_operations')) return [[{ total: 29 }]];
+    if (sql.includes('visible_profile')) {
+      return [catalogProfiles.map(profile => ({ published: true, visible_profile: JSON.stringify(profile) }))];
+    }
+    assert.match(sql, /worker_lifecycle|SELECT p\.worker_id,p\.state/);
+    return [[]];
+  }) as unknown as typeof pool.query;
+  try {
+    const companyCatalog = (query: Record<string, string>) => invoke('USE /api', 'COMPANY', {}, '/candidates', query, 'GET');
+    const paginated = await companyCatalog({ page: '2' });
+    assert.equal(paginated.statusCode, 200);
+    assert.equal(paginated.body.total, 29);
+    assert.equal(paginated.body.page, 2);
+    assert.deepEqual(paginated.body.candidates.map((worker: { age: number | null }) => worker.age), [32, null, null, 37]);
+    assert.equal(paginated.body.candidates[0].phoneNumber, undefined);
+    const unpaginated = await companyCatalog({});
+    assert.deepEqual(unpaginated.body.map((worker: { age: number | null }) => worker.age), [32, null, null, 37]);
+    const filtered = await companyCatalog({ minAge: '32', maxAge: '32' });
+    assert.deepEqual(filtered.body.map((worker: { id: string }) => worker.id), ['with-dob']);
+  } finally {
+    pool.query = originalQuery;
+  }
   assert.equal(await call('POST /api/worker-approvals/:id/decision','EMPLOYEE',{approve:true,notes:'Bypass'}),403);
   assert.equal(await call('POST /api/worker-workspace/:id/requests','EMPLOYEE',{}),410);
   for(const action of ['success','unsolved','assign_company'])assert.equal(await call('USE /api/workers/:id','EMPLOYEE',{action},'/lifecycle'),403);

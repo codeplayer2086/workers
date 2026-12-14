@@ -1,7 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { users } from '../db/schema.ts';
+import { users, workers } from '../db/schema.ts';
+import { hasEmployeePermission, resolveEmployeePermissions, type EmployeePermission } from './employee-permissions.ts';
 import type { UserRole } from './validation.ts';
 import { getCookieSecurityOptions } from './runtime-config.ts';
 import {
@@ -22,6 +23,7 @@ export { hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync };
 
 const SESSION_COOKIE_NAME = 'maktab_session';
 const USER_AUTH_CACHE_TTL_MS = 45_000;
+let authCacheGeneration = 0;
 const userAuthCache = new TtlCache<AuthenticatedUser>({
   ttlMs: USER_AUTH_CACHE_TTL_MS,
   maxEntries: 1000,
@@ -50,6 +52,7 @@ export interface AuthenticatedUser {
   isActive: boolean;
   isSuperAdmin: boolean;
   tokenVersion: number;
+  permissions?: EmployeePermission[] | null;
 }
 
 export function primeUserAuthCache(user: AuthenticatedUser): void {
@@ -57,6 +60,7 @@ export function primeUserAuthCache(user: AuthenticatedUser): void {
 }
 
 export function invalidateUserAuthCache(userId?: string): void {
+  authCacheGeneration += 1;
   if (userId) {
     userAuthCache.delete(userId);
   } else {
@@ -132,6 +136,7 @@ export async function requireAuth(
       return;
     }
 
+    const loadGeneration = authCacheGeneration;
     const rows = await db
       .select({
         id: users.id,
@@ -142,6 +147,7 @@ export async function requireAuth(
         isActive: users.isActive,
         isSuperAdmin: users.isSuperAdmin,
         tokenVersion: users.tokenVersion,
+        permissions: users.permissions,
       })
       .from(users)
       .where(eq(users.id, payload.userId))
@@ -166,8 +172,9 @@ export async function requireAuth(
       isActive: u.isActive,
       isSuperAdmin: u.isSuperAdmin,
       tokenVersion: u.tokenVersion,
+      permissions: u.role === 'EMPLOYEE' ? resolveEmployeePermissions(u.permissions) : null,
     };
-    primeUserAuthCache(authUser);
+    if (loadGeneration === authCacheGeneration) primeUserAuthCache(authUser);
     req.currentUser = authUser;
     next();
   } catch (err) {
@@ -187,6 +194,58 @@ export function requireRole(...allowedRoles: UserRole[]) {
       return;
     }
     next();
+  };
+}
+
+export function requireStaffPermission(...required: EmployeePermission[]) {
+  return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.currentUser) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (req.currentUser.role !== 'ADMIN' && req.currentUser.role !== 'EMPLOYEE') {
+      res.status(403).json({ error: 'Forbidden: Insufficient role permissions' });
+      return;
+    }
+    if (!required.every(permission => hasEmployeePermission(req.currentUser, permission))) {
+      res.status(403).json({ error: 'Forbidden: You do not have permission for this action' });
+      return;
+    }
+    next();
+  };
+}
+
+// For endpoints whose role policy already permits Company accounts.
+export function requirePermissionForEmployee(...required: EmployeePermission[]) {
+  const staff = requireStaffPermission(...required);
+  return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (req.currentUser?.role === 'COMPANY') next();
+    else staff(req, res, next);
+  };
+}
+
+export function employeeWorkerOwner(user: AuthenticatedUser | undefined): string | undefined {
+  return user?.role === 'EMPLOYEE' && !hasEmployeePermission(user, 'workers.view_all') ? user.id : undefined;
+}
+
+export function requireWorkerAccess(workerId: (req: AuthRequest) => unknown = req => req.params.id) {
+  return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
+    const owner = employeeWorkerOwner(req.currentUser);
+    if (!owner) { next(); return; }
+    const id = workerId(req);
+    if (typeof id !== 'string' || !id) {
+      res.status(400).json({ error: 'Worker ID is required' });
+      return;
+    }
+    try {
+      const [worker] = await db.select({ registeredById: workers.registeredById }).from(workers).where(eq(workers.id, id)).limit(1);
+      if (!worker) { res.status(404).json({ error: 'Worker not found' }); return; }
+      if (worker.registeredById !== owner) {
+        res.status(403).json({ error: 'Forbidden: Worker is outside your directory' });
+        return;
+      }
+      next();
+    } catch (error) { next(error); }
   };
 }
 

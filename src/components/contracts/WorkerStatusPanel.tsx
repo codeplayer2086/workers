@@ -1,3 +1,5 @@
+import { useAuth } from '../../context/AuthContext';
+import { hasEmployeePermission } from '../../lib/employee-permissions';
 import { formatDate } from '../../lib/date-format';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../lib/api';
@@ -46,6 +48,9 @@ export function WorkerStatusPanel({
   serialize?: <T>(task: () => Promise<T>) => Promise<T>;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  const { user } = useAuth();
+  const canPublish = hasEmployeePermission(user, 'workers.publish');
+  const canManageContracts = hasEmployeePermission(user, 'contracts.manage');
   const current = data.placements.find((placement: any) => placement.id === data.operations.current_placement_id);
   const last = data.placements[0];
   const state = current?.state || (last?.state.status === 'return' ? last.state : emptyLifecycle());
@@ -135,7 +140,7 @@ export function WorkerStatusPanel({
   }, [modal, archived, current?.id, published, state.status, modalError]);
 
   function openModal(kind: ModalKind) {
-    if (isBusy || inFlightRef.current) return;
+    if (!canManageContracts || isBusy || inFlightRef.current) return;
     triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     attemptRef.current = null;
     setError('');
@@ -201,7 +206,8 @@ export function WorkerStatusPanel({
   }, [modal, isBusy]);
 
   async function act(action: string, extra: Record<string, unknown> = {}, fromModal = false) {
-    if (inFlightRef.current || isBusy) return;
+    const permitted = action === 'publish' || action === 'unpublish' ? canPublish : canManageContracts;
+    if (!permitted || inFlightRef.current || isBusy) return;
     inFlightRef.current = true;
     setBusy(true);
     setError('');
@@ -388,9 +394,9 @@ export function WorkerStatusPanel({
             )}
           </div>
 
-          {!archived && (
+          {!archived && (canPublish || canManageContracts) && (
             <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-              {!current && !published && (
+              {canPublish && !current && !published && (
                 <button
                   type="button"
                   disabled={isBusy || data.missingItems.length > 0}
@@ -401,49 +407,50 @@ export function WorkerStatusPanel({
                 </button>
               )}
 
-              {!current && published && (
-                <>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void act('unpublish')}
-                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                  >
-                    Unpublish
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => openModal('contact')}
-                    className="rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40"
-                  >
-                    Mark as Contacted
-                  </button>
-                </>
+              {canPublish && !current && published && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void act('unpublish')}
+                  className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Unpublish
+                </button>
               )}
 
-              {current && state.status === 'pending_contact' && (
+              {canManageContracts && !current && published && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => openModal('contact')}
+                  className="rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40"
+                >
+                  Mark as Contacted
+                </button>
+              )}
+
+              {canManageContracts && current && state.status === 'pending_contact' && (
                 <button type="button" disabled={isBusy} onClick={() => void act('contact')}
                   className="rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40">
                   Mark as Contacted
                 </button>
               )}
 
-              {current && state.status === 'contacted' && (
+              {canManageContracts && current && state.status === 'contacted' && (
                 <button type="button" disabled={isBusy} onClick={() => openModal('flight')}
                   className="rounded-lg bg-indigo-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-40">
                   Mark as Flight
                 </button>
               )}
 
-              {current && state.status === 'flight' && (
+              {canManageContracts && current && state.status === 'flight' && (
                 <button type="button" disabled={isBusy} onClick={() => openModal('report_problem')}
                   className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40">
                   Report a Problem
                 </button>
               )}
 
-              {current && state.status === 'problematic_contract' && (
+              {canManageContracts && current && state.status === 'problematic_contract' && (
                 <>
                   <button
                     type="button"
@@ -507,7 +514,7 @@ export function WorkerStatusPanel({
         )}
       </section>
 
-      {modal && (
+      {canManageContracts && modal && (
         <div
           role="dialog"
           aria-modal="true"
@@ -515,14 +522,14 @@ export function WorkerStatusPanel({
           onClick={(event) => {
             if (event.target === event.currentTarget) closeModal();
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          className="portal-sheet-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
         >
           <div
             ref={dialogRef}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6"
+            className="portal-sheet-panel max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6"
           >
-            <form onSubmit={handleModalSubmit} className="space-y-4">
-              <h2 id="worker-status-modal-title" className="text-lg font-bold text-slate-900">
+            <form onSubmit={handleModalSubmit} className="portal-sheet-form sm:space-y-4">
+              <h2 id="worker-status-modal-title" className="portal-sheet-heading text-lg font-bold text-slate-900">
                 {modal === 'contact'
                   ? 'Mark as Contacted'
                   : modal === 'flight'
@@ -534,6 +541,7 @@ export function WorkerStatusPanel({
                       : 'Return Worker'}
               </h2>
 
+              <div className="portal-sheet-body space-y-4">
               {modalError && (
                 <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
                   {modalError}
@@ -669,7 +677,8 @@ export function WorkerStatusPanel({
                 </>
               )}
 
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+              </div>
+              <div className="portal-sheet-footer flex flex-wrap justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   disabled={isBusy}

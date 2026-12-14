@@ -1,12 +1,13 @@
 import { formatDate, formatDateTime } from '../../lib/date-format';
 import { WorkerOperationsSummary } from '../../components/contracts/WorkerOperationsSummary';
-import { ContractLifecycleSummary } from '../../components/contracts/ContractLifecycleSummary';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Bell, CalendarDays, FileText, Globe2, RefreshCw, UserPlus, Users } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { DashboardMetric, DashboardPanel, QuickActions, WorkerStatusOverview } from '../../components/layout/DashboardPanels';
 import { PrivateImage } from '../../components/common/PrivateImage';
+import { useAuth } from '../../context/AuthContext';
+import { hasEmployeePermission } from '../../lib/employee-permissions';
 import { apiFetch } from '../../lib/api';
 import { EDUCATION_LEVELS } from '../../lib/cv-dictionary';
 import type { EmployeeNotificationItem, FleetCompletionSummary } from '../../lib/employee-analytics';
@@ -39,6 +40,9 @@ const statusStyles: Record<WorkerStatus, [string, string]> = {
 const noticeColors = { success: 'bg-emerald-500', info: 'bg-blue-500', warning: 'bg-amber-500' };
 
 export function EmployeeOverviewPage() {
+  const { user } = useAuth();
+  const canEdit = hasEmployeePermission(user, 'workers.edit');
+  const canViewAll = hasEmployeePermission(user, 'workers.view_all');
   const [data, setData] = useState<EmployeeOverviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,7 +86,7 @@ export function EmployeeOverviewPage() {
                   {data.completion.priorityWorker && (
                     <Link to={'/employee/workers/' + data.completion.priorityWorker.id + '/edit'}
                       className="block rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-800 hover:underline">
-                      Continue {data.completion.priorityWorker.fullNameEn}’s profile
+                      {canEdit ? 'Continue' : 'View'} {data.completion.priorityWorker.fullNameEn}’s profile
                       <span className="block text-xs font-normal">{data.completion.priorityWorker.missingItems.join(', ')}</span>
                     </Link>
                   )}
@@ -91,9 +95,9 @@ export function EmployeeOverviewPage() {
             </DashboardPanel>
             <WorkerStatusOverview counts={data.counts} directory={directory} />
             <QuickActions actions={[
-              { to: '/employee/workers/new', label: 'Register New Worker', icon: UserPlus },
+              ...(canEdit ? [{ to: '/employee/workers/new', label: 'Register New Worker', icon: UserPlus }] : []),
               { to: directory, label: 'View My Workers', icon: Users },
-              { to: '/employee/workers', label: 'View Shared Directory', icon: Globe2 },
+              ...(canViewAll ? [{ to: '/employee/workers', label: 'View Shared Directory', icon: Globe2 }] : []),
               { to: directory + '&status=DRAFT', label: 'Continue Drafts', icon: FileText },
             ]} />
           </div>
@@ -102,7 +106,32 @@ export function EmployeeOverviewPage() {
             <DashboardPanel title="My Recent Workers" icon={Users}
               action={<Link to={directory} className="text-sm font-semibold text-blue-700 hover:underline">View all</Link>}>
               {data.recentWorkers.length ? (
-                <div className="overflow-x-auto">
+                <>
+                <ul className="space-y-3 md:hidden" aria-label="Recent workers">
+                  {data.recentWorkers.map(worker => {
+                    const [label, style] = worker.readyToPublish && worker.status === 'DRAFT'
+                      ? ['Ready to Publish', 'bg-amber-50 text-amber-800']
+                      : statusStyles[worker.status];
+                    return (
+                      <li key={worker.id} className="space-y-3 rounded-xl border border-slate-200 p-3">
+                        <div className="flex items-start gap-3">
+                          <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-slate-100">
+                            {worker.facePhotoPath && <PrivateImage src={worker.facePhotoPath} alt="" className="size-full object-cover" />}
+                          </div>
+                          <div className="min-w-0 [overflow-wrap:anywhere]">
+                            <p className="text-sm font-semibold">{worker.fullNameEn}</p>
+                            <p className="text-xs text-slate-600">{worker.nationality}{worker.educationCode && ' · ' + (EDUCATION_LEVELS[worker.educationCode]?.en ?? worker.educationCode)}</p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className={'rounded-full px-2 py-1 text-xs font-semibold ' + style}>{label}</span>
+                          <Link className="portal-action" to={'/employee/workers/' + worker.id + '/edit'} aria-label={'Manage ' + worker.fullNameEn}>Manage</Link>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="hidden overflow-x-auto md:block">
                   <table className="w-full min-w-112 text-left text-xs">
                     <thead className="bg-slate-50 text-slate-700">
                       <tr>{['Photo', 'Name', 'Nationality', 'Education', 'Status', 'Action'].map((label) => <th scope="col" className="px-2 py-2.5" key={label}>{label}</th>)}</tr>
@@ -130,6 +159,7 @@ export function EmployeeOverviewPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               ) : <p className="text-sm text-slate-600">You haven’t registered any workers yet.</p>}
             </DashboardPanel>
 

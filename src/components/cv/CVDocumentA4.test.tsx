@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CVDocumentA4 } from './CVDocumentA4';
-import type { WorkerDetail } from '../../types/portal';
+import type { CompanyCvTemplate, WorkerDetail } from '../../types/portal';
 const candidate = {
   id:'worker', workerCode:'W001', fullNameEn:'Test Worker', fullNameAr:'عامل', dateOfBirth:'1997-08-15', gender:'FEMALE', nationality:'Bangladeshi', religion:'MUSLIM', maritalStatus:'MARRIED', childrenCount:1, passportNumber:'TEST123', occupationCode:'HOUSE_MAID', educationCode:null, experienceYears:2, previousCountries:[{countryCode:'KSA',years:2}], arabicLevel:'BASIC',englishLevel:'NO', skillsMatrix:{baby_care:'YES',cleaning:'YES'}, phoneNumber:'PRIVATE_PHONE',addressEn:'PRIVATE_ADDRESS', facePhotoPath:null,fullBodyPhotoPath:null,
 } as WorkerDetail;
@@ -63,6 +63,26 @@ test('CV3 uses the available passport copy when passport details are enabled', (
   assert.ok(!render('BIODATA').includes(passportCopyPath));
 });
 
+test('Cloud dispatch CVs omit identifiers, passport copies, and free-text notes', () => {
+  const worker = {
+    ...candidate,
+    passportCopyPath: '/api/files/docs/private-passport.webp',
+    iqamaNumber: 'PRIVATE_IQAMA',
+    borderNumber: 'PRIVATE_BORDER',
+    notesEn: 'PRIVATE_NOTE',
+    notesAr: 'PRIVATE_NOTE_AR',
+  };
+  for (const layout of ['CV', 'CV3', 'BIODATA'] as const) {
+    for (const language of ['EN', 'AR'] as const) {
+      const html = renderToStaticMarkup(
+        <CVDocumentA4 candidate={worker} company={null} template={null} language={language} layout={layout} hideSensitiveDetails />,
+      );
+      assert.doesNotMatch(html, /TEST123|private-passport\.webp|PRIVATE_IQAMA|PRIVATE_BORDER|PRIVATE_NOTE/);
+      assert.ok(html.includes(language === 'AR' ? worker.fullNameAr || worker.fullNameEn : worker.fullNameEn));
+    }
+  }
+});
+
 test('CV3 shows birth and passport dates as DD/MM/YYYY in both languages', () => {
   const dates = {
     ...candidate, passportIssueDate: '2025-11-07T00:00:00Z', passportExpiryDate: '2030-11-06T00:00:00Z',
@@ -84,5 +104,35 @@ test('CV and CV3 use larger type in their selected detail tables', () => {
       assert.match(html, new RegExp(`<h3[^>]+font-size:13px[^>]*>${label}</h3><table[^>]+font-size:14px`));
     }
     assert.match(html, new RegExp(`<h3[^>]+font-size:11px[^>]*>${layout === 'CV' ? 'WORK EXPERIENCE' : 'EXPERIENCE'}</h3>`));
+  }
+});
+
+test('CV section headings use the company palette and language-specific letter spacing', () => {
+  const template = { primaryColor: '#174c39', secondaryColor: '#dff6e9' } as CompanyCvTemplate;
+  for (const layout of ['CV', 'CV3', 'BIODATA'] as const) {
+    for (const language of ['EN', 'AR'] as const) {
+      const html = renderToStaticMarkup(
+        <CVDocumentA4 candidate={candidate} company={null} template={template} language={language} layout={layout} />,
+      );
+      const headings = [...html.matchAll(/<h3 style="([^"]+)">/g)];
+      assert.ok(headings.length > 0);
+      for (const [, style] of headings) {
+        assert.ok(style.includes('min-height:24px'));
+        assert.ok(style.includes('padding:5px 8px'));
+        assert.ok(style.includes('background-color:#dff6e9;color:#174c39'));
+        assert.ok(style.endsWith(language === 'AR' ? 'letter-spacing:0' : 'letter-spacing:0.03em'));
+      }
+    }
+  }
+});
+
+test('CV full-body photo fills the table-sized cell in both languages', () => {
+  const withPhoto = { ...candidate, fullBodyPhotoPath: '/api/files/full/test-worker.webp' };
+  for (const language of ['EN', 'AR'] as const) {
+    const html = renderToStaticMarkup(
+      <CVDocumentA4 candidate={withPhoto} company={null} template={null} language={language} layout="CV" />,
+    );
+    assert.doesNotMatch(html, /height:455px/);
+    assert.match(html, /<div style="position:relative;[^"]+border-left:none;[^"]+"><div style="position:absolute;inset:0;[^"]+"><div style="width:100%;height:100%;[^"]+"><img[^>]+object-fit:contain/);
   }
 });

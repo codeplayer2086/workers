@@ -18,6 +18,7 @@ export async function ensureCashFlowTable(pool: Pool): Promise<void> {
     amount DECIMAL(14,2) NOT NULL,
     currency VARCHAR(3) NOT NULL,
     transaction_date DATE NULL,
+    uses_recorded_date BOOLEAN NOT NULL DEFAULT FALSE,
     transaction_reference VARCHAR(120) NULL,
     payment_method ENUM('CASH', 'BANK', 'OTHER') NULL,
     comment TEXT NULL,

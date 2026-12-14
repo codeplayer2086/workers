@@ -9,7 +9,7 @@ import {
   cashFlowMinorUnits, cashFlowMonthComparison, cashFlowToday,
   type CashFlowCompanyTotal, type CashFlowInput, type CashFlowRange, type CashFlowSummary, type CashFlowTransactionReport,
 } from './cash-flow.ts';
-import { requireAuth, requireRole, type AuthRequest } from './server-auth.ts';
+import { employeeWorkerOwner, requireAuth, requireRole, requireStaffPermission, type AuthRequest } from './server-auth.ts';
 
 const reportFields = {
   company: z.string().trim().min(1).max(64).optional(),
@@ -33,12 +33,10 @@ const filterSchema = z.object({
 }).refine(validRange, rangeError);
 const PAGE_SIZE = 25;
 
-// Legacy entries have only a timestamp. Convert its Unix time to a Dhaka
-// calendar date without using the database session's time zone or time zone tables.
-const effectiveDate = sql<string>`DATE_FORMAT(
-  COALESCE(${cashFlowEntries.transactionDate}, DATE(TIMESTAMPADD(SECOND, UNIX_TIMESTAMP(${cashFlowEntries.createdAt}) + 21600, '1970-01-01 00:00:00'))),
-  '%Y-%m-%d'
-)`;
+// Bootstrap gives older rows a stored Dhaka calendar date for indexed reporting.
+const effectiveDate = sql<string>`DATE_FORMAT(${cashFlowEntries.transactionDate}, '%Y-%m-%d')`;
+const displayedTransactionDate = sql<string | null>`CASE WHEN ${cashFlowEntries.usesRecordedDate}
+  THEN NULL ELSE ${effectiveDate} END`;
 const missingBankReference = and(
   eq(cashFlowEntries.type, 'PAYMENT'),
   eq(cashFlowEntries.paymentMethod, 'BANK'),
@@ -51,8 +49,8 @@ function reportConditions(filters: z.infer<typeof reportSchema>, range: CashFlow
     eq(cashFlowEntries.currency, filters.currency),
     filters.company === 'unassigned' ? isNull(cashFlowEntries.companyId)
       : filters.company && filters.company !== 'all' ? eq(cashFlowEntries.companyId, filters.company) : undefined,
-    gte(effectiveDate, range.from),
-    lte(effectiveDate, range.to),
+    gte(cashFlowEntries.transactionDate, range.from),
+    lte(cashFlowEntries.transactionDate, range.to),
   );
 }
 
@@ -91,17 +89,20 @@ const paymentSum = sql<string>`COALESCE(SUM(CASE WHEN ${cashFlowEntries.type} = 
 const expenseSum = sql<string>`COALESCE(SUM(CASE WHEN ${cashFlowEntries.type} = 'DEPOSIT' THEN ${cashFlowEntries.amount} ELSE 0 END), 0)`;
 
 export function installCashFlowRoutes(app: Express, database: Pick<typeof db, 'select' | 'transaction'> = db) {
-  const staff = requireRole('ADMIN', 'EMPLOYEE');
+  const staff = requireStaffPermission('cash_flow.access');
   const admin = requireRole('ADMIN');
-  const ledgerSelection = () => database.select({
-    placementId: cashFlowEntries.placementId, id: cashFlowEntries.id, version: cashFlowEntries.version,
-    type: cashFlowEntries.type, workerId: cashFlowEntries.workerId,
+  const visibleWorkerJoin = (owner?: string) => and(eq(cashFlowEntries.workerId, workers.id),
+    owner ? eq(workers.registeredById, owner) : undefined);
+  const ledgerSelection = (owner?: string) => database.select({
+    placementId: owner ? sql<string | null>`CASE WHEN ${workers.id} IS NOT NULL THEN ${cashFlowEntries.placementId} END` : cashFlowEntries.placementId,
+    id: cashFlowEntries.id, version: cashFlowEntries.version,
+    type: cashFlowEntries.type, workerId: owner ? workers.id : cashFlowEntries.workerId,
     workerCode: workers.workerCode, workerName: workers.fullNameEn, companyId: cashFlowEntries.companyId, companyName: companies.nameEn,
     amount: cashFlowEntries.amount, comment: cashFlowEntries.comment,
-    transactionDate: cashFlowEntries.transactionDate, effectiveDate, transactionReference: cashFlowEntries.transactionReference,
+    transactionDate: displayedTransactionDate, effectiveDate, transactionReference: cashFlowEntries.transactionReference,
     paymentMethod: cashFlowEntries.paymentMethod, createdById: cashFlowEntries.createdById,
     createdByName: users.fullName, createdAt: cashFlowEntries.createdAt,
-  }).from(cashFlowEntries).leftJoin(workers, eq(cashFlowEntries.workerId, workers.id))
+  }).from(cashFlowEntries).leftJoin(workers, visibleWorkerJoin(owner))
     .leftJoin(companies, eq(cashFlowEntries.companyId, companies.id)).innerJoin(users, eq(cashFlowEntries.createdById, users.id));
 
   app.get('/api/cash-flow/options', requireAuth, staff, async (_req, res) => {
@@ -180,19 +181,20 @@ export function installCashFlowRoutes(app: Express, database: Pick<typeof db, 's
     }
   });
 
-  app.get('/api/cash-flow', requireAuth, staff, async (req, res) => {
+  app.get('/api/cash-flow', requireAuth, staff, async (req: AuthRequest, res) => {
     const parsed = filterSchema.safeParse(req.query);
     if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0].message }); return; }
     const filters = parsed.data;
     const { page } = filters;
+    const owner = employeeWorkerOwner(req.currentUser);
     const range = filters.from && filters.to ? { from: filters.from, to: filters.to } : cashFlowMonthComparison().current;
     const conditions = transactionConditions(filters, range);
     try {
       const [entries, [resultCount]] = await Promise.all([
-        ledgerSelection().where(conditions).orderBy(desc(effectiveDate), desc(cashFlowEntries.createdAt), desc(cashFlowEntries.id))
+        ledgerSelection(owner).where(conditions).orderBy(desc(cashFlowEntries.transactionDate), desc(cashFlowEntries.createdAt), desc(cashFlowEntries.id))
           .limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE),
         database.select({ total: count() }).from(cashFlowEntries)
-          .leftJoin(workers, eq(cashFlowEntries.workerId, workers.id))
+          .leftJoin(workers, visibleWorkerJoin(owner))
           .leftJoin(companies, eq(cashFlowEntries.companyId, companies.id))
           .innerJoin(users, eq(cashFlowEntries.createdById, users.id)).where(conditions),
       ]);
@@ -203,15 +205,15 @@ export function installCashFlowRoutes(app: Express, database: Pick<typeof db, 's
     }
   });
 
-  app.get('/api/cash-flow/report', requireAuth, staff, async (req, res) => {
+  app.get('/api/cash-flow/report', requireAuth, staff, async (req: AuthRequest, res) => {
     const parsed = transactionReportSchema.safeParse(req.query);
     if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0].message }); return; }
     const filters = parsed.data;
     const range = filters.from && filters.to ? { from: filters.from, to: filters.to } : cashFlowMonthComparison().current;
     const companyId = filters.company ?? 'all';
     try {
-      const rows = await ledgerSelection().where(transactionConditions(filters, range))
-        .orderBy(asc(effectiveDate), asc(cashFlowEntries.createdAt), asc(cashFlowEntries.id));
+      const rows = await ledgerSelection(employeeWorkerOwner(req.currentUser)).where(transactionConditions(filters, range))
+        .orderBy(asc(cashFlowEntries.transactionDate), asc(cashFlowEntries.createdAt), asc(cashFlowEntries.id));
       let companyName = companyId === 'all' ? 'All Companies' : 'Unassigned';
       if (companyId !== 'all' && companyId !== 'unassigned') {
         const [company] = await database.select({ name: companies.nameEn }).from(companies).where(eq(companies.id, companyId)).limit(1);
@@ -250,11 +252,14 @@ export function installCashFlowRoutes(app: Express, database: Pick<typeof db, 's
       else res.status(409).json({ error: 'This confirmation has already been used for a different entry.' });
     }
     try {
-      const previous = await loadPrevious();
-      if (previous) { respondToRetry(previous); return; }
       const [company] = await database.select({ id: companies.id }).from(companies)
         .where(and(eq(companies.id, data.companyId), eq(companies.isActive, true))).limit(1);
-      if (!company) { res.status(400).json({ error: 'Select an active company.' }); return; }
+      if (!company) {
+        const previous = await loadPrevious();
+        if (previous) respondToRetry(previous);
+        else res.status(400).json({ error: 'Select an active company.' });
+        return;
+      }
 
       const { type, companyId, amount, currency, transactionReference, paymentMethod } = data;
       const transactionDate = data.transactionDate || cashFlowToday();
@@ -306,20 +311,21 @@ export function installCashFlowRoutes(app: Express, database: Pick<typeof db, 's
     const requestConflict = 'This request has already been used for a different cash flow correction.';
     try {
       const outcome = await database.transaction(async tx => {
-        // Serialize corrections on the entry. Retried requests are checked before
-        // the version and deletion checks so a lost response can be recovered.
+        // Serialize corrections on the entry. The audit ID also protects
+        // against reuse on another entry, rolling back the entire transaction.
         const [before] = await tx.select().from(cashFlowEntries)
           .where(and(eq(cashFlowEntries.id, id), eq(cashFlowEntries.currency, CASH_FLOW_CURRENCY))).for('update');
         if (!before) return { status: 404, error: 'Cash flow entry was not found.' };
-        const [previous] = await tx.select().from(auditLogs).where(eq(auditLogs.id, auditId)).limit(1);
-        if (previous) {
+        const checkForRetry = async (status: number, error: string) => {
+          const [previous] = await tx.select().from(auditLogs).where(eq(auditLogs.id, auditId)).limit(1);
+          if (!previous) return { status, error };
           if (previous.actorId === actorId && previous.action === action
             && previous.entityId === before.id && previous.metadata?.fingerprint === fingerprint) return null;
           return { status: 409, error: requestConflict };
-        }
-        if (before.deletedAt) return { status: 404, error: 'This cash flow entry has already been deleted.' };
+        };
+        if (before.deletedAt) return checkForRetry(404, 'This cash flow entry has already been deleted.');
         if (before.version !== expectedVersion) {
-          return { status: 409, error: 'This entry changed. Refresh the transactions and try again.' };
+          return checkForRetry(409, 'This entry changed. Refresh the transactions and try again.');
         }
 
         const changes: Partial<typeof cashFlowEntries.$inferInsert> = { version: before.version + 1 };
@@ -328,9 +334,12 @@ export function installCashFlowRoutes(app: Express, database: Pick<typeof db, 's
           if (companyId !== before.companyId) {
             const [company] = companyId ? await tx.select({ id: companies.id }).from(companies)
               .where(and(eq(companies.id, companyId), eq(companies.isActive, true))).limit(1) : [];
-            if (!company) return { status: 400, error: 'Select an active company.' };
+            if (!company) return checkForRetry(400, 'Select an active company.');
           }
-          Object.assign(changes, { companyId, type, amount, transactionDate, transactionReference, paymentMethod, comment: comment || null });
+          Object.assign(changes, {
+            companyId, type, amount, transactionReference, paymentMethod, comment: comment || null,
+            transactionDate: transactionDate ?? cashFlowToday(before.createdAt), usesRecordedDate: transactionDate === null,
+          });
         } else {
           changes.deletedAt = new Date();
         }

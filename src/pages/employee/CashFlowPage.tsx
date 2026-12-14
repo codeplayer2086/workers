@@ -182,6 +182,17 @@ function CashFlowOverview() {
     }
   }
 
+  function entryActions(entry: CashFlowEntry) {
+    return (
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={deletingId !== null || ledger.loading} className="portal-action disabled:opacity-50"
+          onClick={() => { setDeleteError(''); setStatus(''); setEntryDialog(entry); }}>Edit</button>
+        <button type="button" disabled={deletingId !== null || ledger.loading} className="portal-action text-red-700 disabled:opacity-50"
+          onClick={() => void deleteEntry(entry)}>{deletingId === entry.id ? 'Deleting…' : 'Delete'}</button>
+      </div>
+    );
+  }
+
   return (
     <DashboardShell title="Cash Flow" breadcrumb="Cash Flow" description={rangeLabel}
       primaryAction={<div className="flex flex-wrap gap-2">
@@ -201,7 +212,7 @@ function CashFlowOverview() {
                 {options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </label>
-            <form key={from + ':' + to} className="flex flex-wrap items-end gap-2" onSubmit={event => {
+            <form key={from + ':' + to} className="grid w-full grid-cols-2 items-end gap-2 sm:flex sm:w-auto sm:flex-wrap" onSubmit={event => {
               event.preventDefault();
               const values = new FormData(event.currentTarget);
               const start = parseCashFlowDisplayDate(String(values.get('from') || ''));
@@ -210,10 +221,10 @@ function CashFlowOverview() {
               setRangeError('');
               updateParams({ from: start, to: end });
             }}>
-              <label className="w-32 text-sm font-medium text-slate-700">From
+              <label className="min-w-0 flex-1 text-sm font-medium text-slate-700 sm:w-32 sm:flex-none">From
                 <input name="from" required maxLength={10} placeholder="DD/MM/YYYY" defaultValue={formatCalendarDate(from)} className={inputClass} />
               </label>
-              <label className="w-32 text-sm font-medium text-slate-700">To
+              <label className="min-w-0 flex-1 text-sm font-medium text-slate-700 sm:w-32 sm:flex-none">To
                 <input name="to" required maxLength={10} placeholder="DD/MM/YYYY" defaultValue={formatCalendarDate(to)} className={inputClass} />
               </label>
               <button type="submit" className="portal-action">Apply Dates</button>
@@ -253,7 +264,7 @@ function CashFlowOverview() {
               updateParams({ search: String(new FormData(event.currentTarget).get('search') || '').trim() });
             }}>
               <input name="search" type="search" aria-label="Search cash flow transactions" defaultValue={search} maxLength={150}
-                placeholder="Search transactions" className={inputClass + ' mt-0 w-52'} />
+                placeholder="Search transactions" className={inputClass + ' mt-0 min-w-0 flex-1 sm:w-52 sm:flex-none'} />
               <button type="submit" className="portal-action">Search</button>
             </form>
             <select aria-label="Transaction type" value={type} onChange={event => updateParams({
@@ -275,7 +286,34 @@ function CashFlowOverview() {
           {!ledger.data && !ledger.error && <p role="status" className="text-sm text-slate-600">Loading transactions…</p>}
           {ledger.data && ledger.data.entries.length === 0 && <p className="text-sm text-slate-500">No transactions match these filters.</p>}
           {ledger.data && ledger.data.entries.length > 0 && (
-            <div className="overflow-x-auto">
+            <ul aria-label="Cash Flow transactions" className="space-y-3 md:hidden">
+              {ledger.data.entries.map(entry => (
+                <li key={entry.id} className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={'rounded-full px-2 py-1 text-xs font-semibold ' + (entry.type === 'PAYMENT' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900')}>
+                      {CASH_FLOW_TYPES[entry.type]}
+                    </span>
+                    <strong className="break-all tabular-nums">{displayCashFlowAmount(entry.amount, entry.currency)}</strong>
+                  </div>
+                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                    <p className="min-w-0 [overflow-wrap:anywhere]">
+                      <strong className="block">{entry.companyName || 'Unassigned'}</strong>
+                      {entry.workerName && <span className="text-slate-600">{entry.workerName}</span>}
+                    </p>
+                    <span className="text-sm text-slate-600">{formatCalendarDate(entry.effectiveDate)}{!entry.transactionDate && ' · Recorded date'}</span>
+                  </div>
+                  {(entry.paymentMethod || entry.transactionReference) && <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">
+                    {[entry.paymentMethod && CASH_FLOW_PAYMENT_METHODS[entry.paymentMethod], entry.transactionReference].filter(Boolean).join(' · ')}
+                  </p>}
+                  {entry.comment && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{entry.comment}</p>}
+                  <p className="text-xs text-slate-500 [overflow-wrap:anywhere]">{entry.createdByName} · {formatDateTime(entry.createdAt)}</p>
+                  {isAdmin && <div className="pt-1">{entryActions(entry)}</div>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {ledger.data && ledger.data.entries.length > 0 && (
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-600">
                   <tr>{['Date', 'Type', 'Company', 'Amount', 'Reference', 'Comment', 'Recorded by', ...(isAdmin ? ['Actions'] : [])].map(label => (
@@ -301,14 +339,7 @@ function CashFlowOverview() {
                         {entry.createdByName}
                         <span className="block whitespace-nowrap text-xs text-slate-500">{formatDateTime(entry.createdAt)}</span>
                       </td>
-                      {isAdmin && <td className="whitespace-nowrap px-3 py-3">
-                        <div className="flex gap-2">
-                          <button type="button" disabled={deletingId !== null || ledger.loading} className="portal-action disabled:opacity-50"
-                            onClick={() => { setDeleteError(''); setStatus(''); setEntryDialog(entry); }}>Edit</button>
-                          <button type="button" disabled={deletingId !== null || ledger.loading} className="portal-action text-red-700 disabled:opacity-50"
-                            onClick={() => void deleteEntry(entry)}>{deletingId === entry.id ? 'Deleting…' : 'Delete'}</button>
-                        </div>
-                      </td>}
+                      {isAdmin && <td className="whitespace-nowrap px-3 py-3">{entryActions(entry)}</td>}
                     </tr>
                   ))}
                 </tbody>

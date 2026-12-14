@@ -5,6 +5,7 @@ import type {
 } from '../db/schema.ts';
 import type { UserRole, WorkerStatus } from '../lib/validation.ts';
 import type { LifecycleState } from '../lib/contract-lifecycle';
+import type { EmployeePermission } from '../lib/employee-permissions';
 
 export interface PortalUser {
   id: string;
@@ -14,6 +15,7 @@ export interface PortalUser {
   companyId: string | null;
   isActive: boolean;
   isSuperAdmin: boolean;
+  permissions?: EmployeePermission[] | null;
 }
 
 export interface AdminAdminRow {
@@ -43,6 +45,7 @@ export interface AdminEmployeeRow {
   fullName: string;
   email: string;
   role: 'EMPLOYEE';
+  permissions: EmployeePermission[];
   isActive: boolean;
   createdAt: string;
 }
@@ -212,6 +215,9 @@ export interface AgentCustomerItem {
   updatedAt: string;
   shareLogs: CvShareLogItem[];
 }
+
+export type CvRecipient = Pick<AgentCustomerItem, 'id' | 'fullName' | 'countryCode' | 'phoneNumber' | 'whatsappStatus'>
+  & Partial<Pick<AgentCustomerItem, 'notes'>>;
 
 export interface WhatsAppSendResultItem {
   customerId: string;
