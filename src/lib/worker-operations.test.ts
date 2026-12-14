@@ -61,26 +61,29 @@ test('approval transactions preserve approved revisions, repeat placements, acto
   const stale=await request('publish');state.operations.version++;await assert.rejects(decideApproval(stale,'admin',true,'Approve'),/changed/);await decideApproval(stale,'admin',false,'Resubmit');
   const slipped=await request('publish');state.worker.full_name_en='Concurrent edit';await assert.rejects(decideApproval(slipped,'admin',true,'Approve'),/profile or video changed/);await decideApproval(slipped,'admin',false,'Review changed fields');
   const place=await request('place','company1');await decideApproval(place,'admin',true,'Placed');const first=state.placements[0];assert.equal(first.profile.fullNameEn,'Original Worker');assert.equal(first.state.status,'pending_contact');
-  first.state={...first.state,status:'problematic_contract',contactedAt:'2026-01-01T00:00:00.000Z',countdownDeadline:'2026-02-01T00:00:00.000Z'};
+  first.state={...first.state,status:'problematic_contract',contactedAt:'2026-01-01T00:00:00.000Z',flightDate:'2026-01-02',countdownDeadline:'2026-02-01T00:00:00.000Z'};
   const returned=await request('return');await decideApproval(returned,'admin',true,'Return approved');assert.equal(state.operations.current_placement_id,null);assert.equal(state.placements[0].state.status,'return');assert.equal(state.operations.published,false);
   const republish=await request('publish');await decideApproval(republish,'admin',true,'Ready again');const replace=await request('place','company2');await decideApproval(replace,'admin',true,'New placement');assert.equal(state.placements.length,2);assert.equal(state.placements[0].company_id,'company1');assert.equal(state.placements[1].company_id,'company2');assert.equal(state.placements[1].state.countdownDeadline,null);assert.equal(state.placements[0].state.countdownDeadline,'2026-02-01T00:00:00.000Z');
-  state.placements[1].state={...state.placements[1].state,status:'contacted'};const success=await request('success');const before=JSON.stringify(state);failEvent=true;await assert.rejects(decideApproval(success,'admin',true,'Complete'),/Audit outage/);assert.equal(JSON.stringify(state),before);failEvent=false;await decideApproval(success,'admin',true,'Complete');assert.ok(state.operations.current_placement_id,'Successful worker stays allocated');
+  state.placements[1].state={...state.placements[1].state,status:'flight',flightDate:'2026-01-02'};const success=await request('success');const before=JSON.stringify(state);failEvent=true;await assert.rejects(decideApproval(success,'admin',true,'Complete'),/Audit outage/);assert.equal(JSON.stringify(state),before);failEvent=false;await decideApproval(success,'admin',true,'Complete');assert.ok(state.operations.current_placement_id,'Successful worker stays allocated');
   const release=await request('release');await decideApproval(release,'admin',true,'Employment ended');assert.equal(state.operations.current_placement_id,null);assert.equal(state.placements[1].state.status,'successful_contract');assert.ok(state.events.some((e:any)=>e.actor==='admin'&&e.action==='APPROVAL_APPROVED'));
  }finally{globalThis._mysqlPool=oldPool;}
 });
 
-test('HTTP role gates deny company management and employee approval bypasses before storage',async()=>{
+test('worker routes enforce role gates and archive workers without deleting their records',async()=>{
  const {installWorkerOperations}=await import('./worker-operations-routes');
  const {primeUserAuthCache,signSessionToken,invalidateUserAuthCache}=await import('./server-auth');
+ const { pool } = await import('../db/index');
  const original=process.env.SESSION_SECRET;process.env.SESSION_SECRET='worker-workspace-role-test-0123456789abcdef0123456789';
  const routes=new Map<string,any[]>();const app:any={get:(p:string,...h:any[])=>routes.set('GET '+p,h),post:(p:string,...h:any[])=>routes.set('POST '+p,h),delete:(p:string,...h:any[])=>routes.set('DELETE '+p,h),use:(p:string,...h:any[])=>routes.set('USE '+p,h)};
  installWorkerOperations(app);
- async function call(key:string,role:string|null,body:any={},path='/'){
+ async function call(key:string,role:string|null,body:any={},path='/',query={}){
   const actor:any={id:'test_'+role,fullName:'Staff',email:'staff@example.invalid',role,isActive:true,isSuperAdmin:false,companyId:role==='COMPANY'?'company1':null,tokenVersion:0};if(role)primeUserAuthCache(actor);
-  const req:any={headers:role?{authorization:`Bearer ${signSessionToken(actor.id,role as any,0)}`}:{},cookies:{},params:{id:'worker1'},query:{},path,method:'POST',body};
-  const res:any={statusCode:200,body:null,status(c:number){this.statusCode=c;return this;},json(v:any){this.body=v;return this;}};
+  const routeMethod = key.split(' ')[0];
+  const req:any={headers:role?{authorization:`Bearer ${signSessionToken(actor.id,role as any,0)}`}:{},cookies:{},params:{id:'worker1'},query,path,method:routeMethod==='USE'?'POST':routeMethod,body};
+  const res:any={statusCode:200,body:null,status(c:number){this.statusCode=c;return this;},json(v:any){this.body=v;return this;},end(){}};
   for(const handler of routes.get(key)!){let next=false;await handler(req,res,(error:any)=>{assert.ifError(error);next=true;});if(!next)break;}return res.statusCode;
  }
+ const originalGetConnection = pool.getConnection;
  try{
   assert.equal(await call('GET /api/worker-workspace',null),401);
   assert.equal(await call('GET /api/worker-workspace','COMPANY'),403);
@@ -92,5 +95,48 @@ test('HTTP role gates deny company management and employee approval bypasses bef
   assert.equal(await call('POST /api/worker-workspace/:id/requests','EMPLOYEE',{}),410);
   for(const action of ['success','unsolved','assign_company'])assert.equal(await call('USE /api/workers/:id','EMPLOYEE',{action},'/lifecycle'),403);
   assert.equal(await call('USE /api/workers/:id','ADMIN',{status:'PUBLISHED'},'/status'),403);
- }finally{invalidateUserAuthCache();if(original===undefined)delete process.env.SESSION_SECRET;else process.env.SESSION_SECRET=original;}
+  const deleteRoute = 'DELETE /api/worker-workspace/:id';
+  assert.equal(await call(deleteRoute, null), 401);
+  assert.equal(await call(deleteRoute, 'EMPLOYEE'), 403);
+  assert.equal(await call(deleteRoute, 'COMPANY'), 403);
+  assert.equal(await call('GET /api/worker-workspace', 'EMPLOYEE', {}, '/', { view: 'archived' }), 403);
+
+  let workerExists = false;
+  const operations = { archived: false, published: true, version: 2, current_placement_id: 'placement1' as string | null };
+  const archiveActors: string[] = [];
+  const connection = {
+    beginTransaction: async () => {},
+    commit: async () => {},
+    rollback: async () => {},
+    release: () => {},
+    async query(sql: string, params: string[]) {
+      if (sql === 'SELECT * FROM workers WHERE id=? FOR UPDATE') return [workerExists ? [{ id: 'worker1' }] : []];
+      if (sql === 'SELECT * FROM worker_operations WHERE worker_id=? FOR UPDATE') return [[operations]];
+      if (sql.startsWith('UPDATE worker_operations SET archived=TRUE')) {
+        assert.match(sql, /published=FALSE, version=version\+1/);
+        assert.deepEqual(params, ['worker1']);
+        Object.assign(operations, { archived: true, published: false, version: operations.version + 1 });
+        return;
+      }
+      if (sql.startsWith('INSERT INTO worker_operation_events')) {
+        assert.equal(params[1], 'worker1');
+        assert.equal(params[4], 'WORKER_ARCHIVED');
+        archiveActors.push(params[3]);
+        return;
+      }
+      assert.fail(`Unexpected archive query: ${sql}`);
+    },
+  };
+  pool.getConnection = async () => connection as Awaited<ReturnType<typeof originalGetConnection>>;
+  assert.equal(await call(deleteRoute, 'ADMIN'), 404);
+  workerExists = true;
+  assert.equal(await call(deleteRoute, 'ADMIN'), 409);
+  assert.equal(operations.archived, false);
+  assert.deepEqual(archiveActors, []);
+  operations.current_placement_id = null;
+  assert.equal(await call(deleteRoute, 'ADMIN'), 204);
+  assert.equal(await call(deleteRoute, 'ADMIN'), 204);
+  assert.deepEqual(operations, { archived: true, published: false, version: 3, current_placement_id: null });
+  assert.deepEqual(archiveActors, ['test_ADMIN']);
+ }finally{pool.getConnection=originalGetConnection;invalidateUserAuthCache();if(original===undefined)delete process.env.SESSION_SECRET;else process.env.SESSION_SECRET=original;}
 });

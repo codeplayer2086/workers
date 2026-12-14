@@ -60,6 +60,22 @@ export async function initializeWorker(conn: PoolConnection, id: string) {
 export async function transaction<T>(run:(conn:PoolConnection)=>Promise<T>) {
   const conn=await pool.getConnection();try {await conn.beginTransaction();const result=await run(conn);await conn.commit();return result;}catch(error){await conn.rollback();throw error;}finally{conn.release();}
 }
+
+export async function archiveWorker(workerId: string, actorId: string) {
+  await transaction(async conn => {
+    const { operations } = await initializeWorker(conn, workerId);
+    if (operations.archived) return;
+    if (operations.current_placement_id) {
+      throw new LifecycleError('End the current placement before deleting this worker.');
+    }
+    await conn.query(
+      'UPDATE worker_operations SET archived=TRUE, published=FALSE, version=version+1, updated_at=UTC_TIMESTAMP(3) WHERE worker_id=?',
+      [workerId],
+    );
+    await event(conn, workerId, actorId, 'WORKER_ARCHIVED', {});
+  });
+}
+
 export async function requestApproval(id:string,actor:string,input:{requestId:string;kind:ApprovalKind;notes:string;companyId?:string;placementId?:string;expectedVersion:number}) {
   return transaction(async conn=>{
     const {worker,operations:o}=await initializeWorker(conn,id);

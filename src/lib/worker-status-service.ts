@@ -1,19 +1,18 @@
 import crypto from 'node:crypto';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { pool } from '../db/index.ts';
-import { completeContractIfDue, LifecycleError, planLifecycleTransition, type LifecycleState } from './contract-lifecycle.ts';
+import { completeContractIfDue, LifecycleError, planLifecycleTransition, retireUnflownCountdown, type LifecycleState } from './contract-lifecycle.ts';
 import { emptyLifecycle } from './worker-directory-lifecycle.ts';
 import { workerCoreMissing } from './worker-operations-policy.ts';
 import { decode, event, initializeWorker, projectLifecycle, snapshotVideo, transaction, workerProfile } from './worker-operations-service.ts';
 
-export const WORKER_STATUS_ACTIONS = ['publish', 'unpublish', 'contact', 'report_problem', 'solve', 'return'] as const;
+export const WORKER_STATUS_ACTIONS = ['publish', 'unpublish', 'contact', 'flight', 'report_problem', 'solve', 'return'] as const;
 export interface WorkerStatusInput {
   action: typeof WORKER_STATUS_ACTIONS[number];
   requestId: string;
   expectedVersion: number;
   companyId?: string;
-  contactedAt?: string;
-  countdownDeadline?: string;
+  flightDate?: string;
   notes?: string;
 }
 const sqlDate = (value: string) => new Date(value).toISOString().replace('T', ' ').replace('Z', '');
@@ -23,31 +22,49 @@ async function savePlacementState(conn: PoolConnection, workerId: string, placem
   await projectLifecycle(conn, workerId, state);
 }
 
-async function completePlacement(conn: PoolConnection, workerId: string, placement: RowDataPacket, now: Date) {
+async function updatePlacementClock(conn: PoolConnection, workerId: string, placement: RowDataPacket, now: Date) {
   const state: LifecycleState = decode(placement.state);
-  const completed = completeContractIfDue(state, now);
-  if (completed === state) return false;
-  await savePlacementState(conn, workerId, placement.id, completed);
+  const active = retireUnflownCountdown(state);
+  const next = completeContractIfDue(active, now);
+  if (next === state) return;
+  await savePlacementState(conn, workerId, placement.id, next);
   await conn.query('UPDATE worker_operations SET version=version+1,updated_at=UTC_TIMESTAMP(3) WHERE worker_id=?', [workerId]);
-  await event(conn, workerId, null, 'CONTRACT_SUCCESSFUL', { ...completed, previousStatus: state.status }, placement.id);
-  return true;
+  await event(conn, workerId, null, active === state ? 'CONTRACT_SUCCESSFUL' : 'LEGACY_COUNTDOWN_RETIRED',
+    { ...next, previousStatus: state.status }, placement.id);
 }
 
 // Called on reads as well as by the server clock; worker locks make repeated runs safe.
 export async function completeExpiredWorkerContracts(workerId?: string) {
+  if (!workerId) {
+    const [uninitialized] = await pool.query<RowDataPacket[]>(
+      "SELECT w.id FROM workers w LEFT JOIN worker_operations o ON o.worker_id=w.id JOIN worker_lifecycle l ON l.worker_id=w.id WHERE o.worker_id IS NULL AND w.contracted_company_id IS NOT NULL AND l.status IN ('pending_contact','contacted','problematic_contract') AND l.countdown_deadline IS NOT NULL",
+    );
+    for (const row of uninitialized) {
+      try { await transaction(conn => initializeWorker(conn, row.id)); }
+      catch (error) { console.error('Failed to initialize worker with a legacy countdown:', row.id, error); }
+    }
+  }
   const [placements] = await pool.query<RowDataPacket[]>(
-    "SELECT p.worker_id,p.state FROM worker_placements p JOIN worker_operations o ON o.current_placement_id=p.id WHERE JSON_UNQUOTE(JSON_EXTRACT(p.state,'$.status'))='contacted'" + (workerId ? ' AND p.worker_id=?' : ''),
+    `SELECT p.worker_id,p.state FROM worker_placements p JOIN worker_operations o ON o.current_placement_id=p.id
+      WHERE (JSON_UNQUOTE(JSON_EXTRACT(p.state,'$.status'))='flight'
+        OR (JSON_UNQUOTE(JSON_EXTRACT(p.state,'$.status')) IN ('pending_contact','contacted','problematic_contract')
+          AND NULLIF(JSON_UNQUOTE(JSON_EXTRACT(p.state,'$.countdownDeadline')), 'null') IS NOT NULL
+          AND NULLIF(JSON_UNQUOTE(JSON_EXTRACT(p.state,'$.flightDate')), 'null') IS NULL))` + (workerId ? ' AND p.worker_id=?' : ''),
     workerId ? [workerId] : [],
   );
   const now = new Date();
   for (const candidate of placements) {
     const state: LifecycleState = decode(candidate.state);
-    if (completeContractIfDue(state, now) === state) continue;
-    await transaction(async conn => {
-      const { operations } = await initializeWorker(conn, candidate.worker_id);
-      const [current] = await conn.query<RowDataPacket[]>('SELECT * FROM worker_placements WHERE id=? FOR UPDATE', [operations.current_placement_id]);
-      if (current[0]) await completePlacement(conn, candidate.worker_id, current[0], now);
-    });
+    if (retireUnflownCountdown(state) === state && completeContractIfDue(state, now) === state) continue;
+    try {
+      await transaction(async conn => {
+        const { operations } = await initializeWorker(conn, candidate.worker_id);
+        const [current] = await conn.query<RowDataPacket[]>('SELECT * FROM worker_placements WHERE id=? FOR UPDATE', [operations.current_placement_id]);
+        if (current[0]) await updatePlacementClock(conn, candidate.worker_id, current[0], now);
+      });
+    } catch (error) {
+      console.error('Failed to update contract countdown for worker:', candidate.worker_id, error);
+    }
   }
 }
 
@@ -107,23 +124,29 @@ export async function changeWorkerStatus(workerId: string, actorId: string, inpu
       if (!companyId || (placement && input.companyId && input.companyId !== placement.company_id)) throw new LifecycleError('Select the hiring company.', 400);
       const [companies] = await conn.query<RowDataPacket[]>('SELECT * FROM companies WHERE id=? AND is_active=TRUE', [companyId]);
       if (!companies[0]) throw new LifecycleError('Select an active hiring company.', 400);
-      const [settings] = await conn.query<RowDataPacket[]>('SELECT duration_days FROM contract_settings WHERE id=1');
-      state = planLifecycleTransition(placement ? decode(placement.state) : emptyLifecycle(), 'contact', '', Number(settings[0].duration_days), now, input);
+      state = planLifecycleTransition(placement ? decode(placement.state) : emptyLifecycle(), 'contact', '', 0, now);
       if (!placement) {
         const [templates] = await conn.query<RowDataPacket[]>('SELECT * FROM company_cv_templates WHERE company_id=?', [companyId]);
         const snapshot = snapshotVideo({ ...profile, status: 'CONTRACTED', contractedCompanyId: companyId, contractedCompanyName: companies[0].name_en, contractedAt: state.contactedAt, companySnapshot: workerProfile(companies[0]), templateSnapshot: templates[0] ? workerProfile(templates[0]) : null }, workerId);
         const placementId = crypto.randomUUID();
         await conn.query('INSERT INTO worker_placements (id,worker_id,company_id,profile,state,placed_at,placed_by) VALUES (?,?,?,?,?,?,?)', [placementId, workerId, companyId, JSON.stringify(snapshot), JSON.stringify(state), sqlDate(state.contactedAt!), actorId]);
         placement = { id: placementId, company_id: companyId } as RowDataPacket;
+      } else {
+        await conn.query('UPDATE worker_placements SET placed_at=COALESCE(placed_at,?) WHERE id=?', [sqlDate(state.contactedAt!), placement.id]);
       }
       await conn.query('UPDATE worker_operations SET current_placement_id=?,published=FALSE WHERE worker_id=?', [placement.id, workerId]);
       await conn.query("UPDATE workers SET status='CONTRACTED',contracted_company_id=?,contracted_at=?,updated_by_id=?,updated_at=UTC_TIMESTAMP() WHERE id=?", [companyId, sqlDate(state.contactedAt!), actorId, workerId]);
-      details = { ...details, companyId, companyName: companies[0].name_en, contactedAt: state.contactedAt, countdownDeadline: state.countdownDeadline };
+      details = { ...details, companyId, companyName: companies[0].name_en };
       action = 'CONTRACT_STARTED';
     } else {
       if (!placement) throw new LifecycleError('This worker has no active contract.');
       const previous: LifecycleState = decode(placement.state);
-      if (input.action === 'report_problem') {
+      if (input.action === 'flight') {
+        const [settings] = await conn.query<RowDataPacket[]>('SELECT duration_days FROM contract_settings WHERE id=1');
+        state = planLifecycleTransition(previous, 'flight', '', Number(settings[0]?.duration_days ?? 90), now, input.flightDate);
+        action = 'FLIGHT_RECORDED';
+      } else if (input.action === 'report_problem') {
+        if (!previous.flightDate) throw new LifecycleError('Record the flight date before reporting a problem.');
         if (!input.notes?.trim()) throw new LifecycleError('Describe the problem.', 400);
         if (completeContractIfDue(previous, now) !== previous) throw new LifecycleError('This contract has completed. Refresh the worker.');
         state = planLifecycleTransition(previous, 'report_problem', input.notes, 90, now);

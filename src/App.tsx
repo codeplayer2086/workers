@@ -247,7 +247,7 @@ export default function App() {
           <Route
             path="/agent/send-cv"
             element={
-              <RequireRole roles={['COMPANY']}>
+              <RequireRole roles={['COMPANY', 'ADMIN', 'EMPLOYEE']}>
                 <AgentSendCvPage />
               </RequireRole>
             }
@@ -255,7 +255,7 @@ export default function App() {
           <Route
             path="/agent/customers"
             element={
-              <RequireRole roles={['COMPANY']}>
+              <RequireRole roles={['COMPANY', 'ADMIN', 'EMPLOYEE']}>
                 <AgentCustomersPage />
               </RequireRole>
             }
@@ -263,7 +263,7 @@ export default function App() {
           <Route
             path="/dashboard/agent/customers"
             element={
-              <RequireRole roles={['COMPANY']}>
+              <RequireRole roles={['COMPANY', 'ADMIN', 'EMPLOYEE']}>
                 <AgentCustomersPage />
               </RequireRole>
             }

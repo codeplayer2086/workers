@@ -23,6 +23,8 @@ export async function ensureCashFlowTable(pool: Pool): Promise<void> {
     comment TEXT NULL,
     created_by_id VARCHAR(64) COLLATE ${collations[2]} NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    version INT NOT NULL DEFAULT 0,
+    deleted_at DATETIME(3) NULL,
     INDEX cash_flow_created_idx (created_at, id),
     INDEX cash_flow_placement_idx (placement_id),
     INDEX cash_flow_worker_idx (worker_id),
@@ -39,5 +41,7 @@ export async function ensureCashFlowTable(pool: Pool): Promise<void> {
   if (!fields.has('transaction_date')) updates.push('ADD COLUMN transaction_date DATE NULL');
   if (!fields.has('transaction_reference')) updates.push('ADD COLUMN transaction_reference VARCHAR(120) NULL');
   if (!fields.has('payment_method')) updates.push("ADD COLUMN payment_method ENUM('CASH', 'BANK', 'OTHER') NULL");
+  if (!fields.has('version')) updates.push('ADD COLUMN version INT NOT NULL DEFAULT 0');
+  if (!fields.has('deleted_at')) updates.push('ADD COLUMN deleted_at DATETIME(3) NULL');
   if (updates.length) await pool.query('ALTER TABLE cash_flow_entries ' + updates.join(', '));
 }

@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Plus, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Plus, Printer, RefreshCw } from 'lucide-react';
 import { CashFlowEntryDialog } from '../../components/cash-flow/CashFlowEntryDialog';
-import { CashFlowReportCards, CashFlowReports } from '../../components/cash-flow/CashFlowReports';
+import { CashFlowReportCards, CashFlowReports, CashFlowTransactionTable } from '../../components/cash-flow/CashFlowReports';
 import { DashboardShell } from '../../components/layout/DashboardShell';
+import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
+import { createBrowserRequestId } from '../../lib/browser-request-id';
 import {
-  CASH_FLOW_CURRENCIES, CASH_FLOW_PAYMENT_METHODS, CASH_FLOW_TYPES, cashFlowMonthComparison,
-  displayCashFlowAmount, parseCashFlowDisplayDate, type CashFlowCurrency, type CashFlowListing,
-  type CashFlowOptions, type CashFlowSummary,
+  CASH_FLOW_CURRENCY, CASH_FLOW_PAYMENT_METHODS, CASH_FLOW_TYPES, cashFlowMonthComparison,
+  displayCashFlowAmount, parseCashFlowDisplayDate, type CashFlowEntry, type CashFlowListing,
+  type CashFlowOptions, type CashFlowSummary, type CashFlowTransactionReport,
 } from '../../lib/cash-flow';
 import { formatCalendarDate, formatDateTime } from '../../lib/date-format';
 
@@ -16,10 +18,57 @@ const inputClass = 'mt-1 block w-full rounded-lg border border-slate-300 bg-whit
 const panelClass = 'rounded-xl border border-slate-200 bg-white p-4 sm:p-5';
 
 export function CashFlowPage() {
+  const [params] = useSearchParams();
+  return params.get('view') === 'report' ? <TransactionReportPage params={params} /> : <CashFlowOverview />;
+}
+
+function TransactionReportPage({ params }: { params: URLSearchParams }) {
+  const backParams = new URLSearchParams(params);
+  backParams.delete('view');
+  const query = new URLSearchParams(backParams);
+  query.delete('page');
+  query.set('currency', CASH_FLOW_CURRENCY);
+  const [revision, setRevision] = useState(0);
+  const { data, error } = useCashFlowData<CashFlowTransactionReport>('/api/cash-flow/report?' + query, revision);
+  const type = query.get('type');
+  const search = query.get('search');
+  const filters = [
+    type === 'PAYMENT' || type === 'DEPOSIT' ? CASH_FLOW_TYPES[type] : '',
+    search ? `Search “${search}”` : '',
+    query.get('missingBankReference') === '1' ? 'Missing bank reference' : '',
+  ].filter(Boolean);
+
+  return (
+    <main className="cash-flow-print-report mx-auto max-w-6xl space-y-5 bg-white p-4 text-slate-900 sm:p-8">
+      <style media="print">{'@page { size: A4 portrait; margin: 12mm; }'}</style>
+      <nav aria-label="Report actions" className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <Link to={`/cash-flow?${backParams}`} className="portal-action">Back to Cash Flow</Link>
+        <button type="button" disabled={!data || !!error} onClick={() => window.print()}
+          className="portal-action portal-action-primary disabled:opacity-50">
+          <Printer size={16} aria-hidden="true" /> Print / Save PDF
+        </button>
+      </nav>
+      <header className="space-y-1">
+        <h1 className="text-2xl font-semibold">Company Transaction Report</h1>
+        {data && <p>{data.company.name} · {formatCalendarDate(data.range.from)} – {formatCalendarDate(data.range.to)} · {data.currency}</p>}
+        {!!filters.length && <p className="text-sm text-slate-600">{filters.join(' · ')}</p>}
+      </header>
+      {error && <p role="alert" className="text-sm text-red-800">{error}{' '}
+        <button type="button" className="underline" onClick={() => setRevision(value => value + 1)}>Retry</button>
+      </p>}
+      {!data && !error && <p role="status">Loading report…</p>}
+      {data && <CashFlowTransactionTable report={data} />}
+    </main>
+  );
+}
+
+function CashFlowOverview() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const [params, setParams] = useSearchParams();
   const monthToDate = cashFlowMonthComparison().current;
   const company = params.get('company') || 'all';
-  const currency = CASH_FLOW_CURRENCIES.find(item => item === params.get('currency')) || 'BDT';
+  const currency = CASH_FLOW_CURRENCY;
   const from = params.get('from') || monthToDate.from;
   const to = params.get('to') || monthToDate.to;
   const rangeLabel = formatCalendarDate(from) + ' – ' + formatCalendarDate(to);
@@ -32,7 +81,11 @@ export function CashFlowPage() {
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [optionsError, setOptionsError] = useState('');
   const [optionRevision, setOptionRevision] = useState(0);
-  const [newEntryOpen, setNewEntryOpen] = useState(false);
+  const [entryDialog, setEntryDialog] = useState<'new' | CashFlowEntry | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  const deleteInFlight = useRef(false);
+  const deleteRequests = useRef(new Map<string, { expectedVersion: number; requestId: string }>());
   const [rangeError, setRangeError] = useState('');
   const [status, setStatus] = useState('');
   const [revision, setRevision] = useState(0);
@@ -44,18 +97,40 @@ export function CashFlowPage() {
   if (search) ledgerParams.set('search', search);
   if (missingBankReference) ledgerParams.set('missingBankReference', '1');
   const ledgerQuery = ledgerParams.toString();
+  const transactionReportQuery = new URLSearchParams(ledgerParams);
+  transactionReportQuery.set('view', 'report');
   const summary = useCashFlowData<CashFlowSummary>('/api/cash-flow/summary?' + reportQuery, revision);
   const ledger = useCashFlowData<CashFlowListing>('/api/cash-flow?' + ledgerQuery, revision);
 
+  const lastPage = ledger.data && !ledger.loading ? Math.max(1, Math.ceil(ledger.data.total / ledger.data.pageSize)) : page;
+  useEffect(() => {
+    if (page <= lastPage) return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (lastPage === 1) next.delete('page');
+      else next.set('page', String(lastPage));
+      return next;
+    }, { replace: true });
+  }, [lastPage, page, setParams]);
+
   useEffect(() => {
     const controller = new AbortController();
+    let active = true;
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
     setOptionsLoading(true);
     setOptionsError('');
     void apiFetch<CashFlowOptions>('/api/cash-flow/options', { cache: 'no-store', signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setOptions(data.companies); })
-      .catch(error => { if (!controller.signal.aborted) setOptionsError(error.message); })
-      .finally(() => { if (!controller.signal.aborted) setOptionsLoading(false); });
-    return () => controller.abort();
+      .then(data => { if (active) setOptions(data.companies); })
+      .catch(error => { if (active) setOptionsError(controller.signal.aborted ? 'The company request timed out.' : error.message); })
+      .finally(() => {
+        window.clearTimeout(timeout);
+        if (active) setOptionsLoading(false);
+      });
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
   }, [optionRevision]);
 
   const activeCompanies = options.filter(company => company.isActive);
@@ -72,12 +147,50 @@ export function CashFlowPage() {
     });
   }
 
+  async function deleteEntry(entry: CashFlowEntry) {
+    if (deleteInFlight.current) return;
+    const amount = displayCashFlowAmount(entry.amount, entry.currency);
+    const date = formatCalendarDate(entry.effectiveDate);
+    if (!window.confirm(`Delete the ${amount} entry for ${entry.companyName || 'Unassigned'} dated ${date}?`)) return;
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
+    deleteInFlight.current = true;
+    setDeletingId(entry.id);
+    setDeleteError('');
+    setStatus('');
+    try {
+      let request = deleteRequests.current.get(entry.id);
+      if (request?.expectedVersion !== entry.version) {
+        request = { requestId: createBrowserRequestId(), expectedVersion: entry.version };
+        deleteRequests.current.set(entry.id, request);
+      }
+      await apiFetch('/api/cash-flow/' + encodeURIComponent(entry.id), {
+        method: 'DELETE', body: JSON.stringify(request), signal: controller.signal,
+      });
+      deleteRequests.current.delete(entry.id);
+      setStatus('Cash flow entry deleted.');
+      setRevision(value => value + 1);
+    } catch (error) {
+      setDeleteError(controller.signal.aborted
+        ? 'The server did not confirm the deletion. Press Delete again to check or finish the same request.'
+        : error instanceof Error ? error.message : 'Could not delete the entry.');
+    } finally {
+      window.clearTimeout(timeout);
+      deleteInFlight.current = false;
+      setDeletingId(null);
+    }
+  }
+
   return (
     <DashboardShell title="Cash Flow" breadcrumb="Cash Flow" description={rangeLabel}
-      primaryAction={<button type="button" disabled={optionsLoading || !activeCompanies.length} onClick={() => { setStatus(''); setNewEntryOpen(true); }}
-        className="portal-action portal-action-primary disabled:opacity-50">
-        <Plus size={16} aria-hidden="true" /> New Entry
-      </button>}>
+      primaryAction={<div className="flex flex-wrap gap-2">
+        <Link to={`/cash-flow?${transactionReportQuery}`} className="portal-action">Report / Export</Link>
+        <button type="button" onClick={() => { setStatus(''); setEntryDialog('new'); }}
+          className="portal-action portal-action-primary">
+          <Plus size={16} aria-hidden="true" /> New Entry
+        </button>
+      </div>}>
       <div className="space-y-5">
         <section className={panelClass} aria-label="Cash flow filters">
           <div className="flex flex-wrap items-end gap-3">
@@ -86,11 +199,6 @@ export function CashFlowPage() {
                 <option value="all">All Companies</option>
                 <option value="unassigned">Unassigned</option>
                 {options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-            <label className="text-sm font-medium text-slate-700">Currency
-              <select value={currency} onChange={event => updateParams({ currency: event.target.value })} className={inputClass}>
-                {CASH_FLOW_CURRENCIES.map(item => <option key={item}>{item}</option>)}
               </select>
             </label>
             <form key={from + ':' + to} className="flex flex-wrap items-end gap-2" onSubmit={event => {
@@ -163,14 +271,14 @@ export function CashFlowPage() {
               Missing Bank Reference{summary.data && ' (' + summary.data.missingBankReferences + ')'}
             </label>
           </div>
-          {ledger.error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{ledger.error}</p>}
+          {(deleteError || ledger.error) && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{deleteError || ledger.error}</p>}
           {!ledger.data && !ledger.error && <p role="status" className="text-sm text-slate-600">Loading transactions…</p>}
           {ledger.data && ledger.data.entries.length === 0 && <p className="text-sm text-slate-500">No transactions match these filters.</p>}
           {ledger.data && ledger.data.entries.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-600">
-                  <tr>{['Date', 'Type', 'Company', 'Amount', 'Reference', 'Comment', 'Recorded by'].map(label => (
+                  <tr>{['Date', 'Type', 'Company', 'Amount', 'Reference', 'Comment', 'Recorded by', ...(isAdmin ? ['Actions'] : [])].map(label => (
                     <th scope="col" key={label} className="whitespace-nowrap px-3 py-2 font-semibold">{label}</th>
                   ))}</tr>
                 </thead>
@@ -193,6 +301,14 @@ export function CashFlowPage() {
                         {entry.createdByName}
                         <span className="block whitespace-nowrap text-xs text-slate-500">{formatDateTime(entry.createdAt)}</span>
                       </td>
+                      {isAdmin && <td className="whitespace-nowrap px-3 py-3">
+                        <div className="flex gap-2">
+                          <button type="button" disabled={deletingId !== null || ledger.loading} className="portal-action disabled:opacity-50"
+                            onClick={() => { setDeleteError(''); setStatus(''); setEntryDialog(entry); }}>Edit</button>
+                          <button type="button" disabled={deletingId !== null || ledger.loading} className="portal-action text-red-700 disabled:opacity-50"
+                            onClick={() => void deleteEntry(entry)}>{deletingId === entry.id ? 'Deleting…' : 'Delete'}</button>
+                        </div>
+                      </td>}
                     </tr>
                   ))}
                 </tbody>
@@ -210,10 +326,13 @@ export function CashFlowPage() {
           )}
         </section>
       </div>
-      {newEntryOpen && <CashFlowEntryDialog companies={activeCompanies} defaultCompany={company} defaultCurrency={currency}
-        onClose={() => setNewEntryOpen(false)} onSaved={() => {
-          setNewEntryOpen(false);
-          setStatus('Cash flow entry saved.');
+      {entryDialog && <CashFlowEntryDialog key={entryDialog === 'new' ? 'new' : entryDialog.id}
+        companies={activeCompanies} companiesLoading={optionsLoading} companiesError={optionsError}
+        onRetryCompanies={() => setOptionRevision(value => value + 1)} defaultCompany={company}
+        entry={entryDialog === 'new' ? undefined : entryDialog}
+        onClose={() => setEntryDialog(null)} onSaved={() => {
+          setEntryDialog(null);
+          setStatus(entryDialog === 'new' ? 'Cash flow entry saved.' : 'Cash flow entry updated.');
           setRevision(value => value + 1);
         }} />}
     </DashboardShell>
@@ -221,15 +340,15 @@ export function CashFlowPage() {
 }
 
 function useCashFlowData<T>(url: string, revision: number) {
-  const [result, setResult] = useState<{ url: string; data: T | null; error: string } | null>(null);
+  const [result, setResult] = useState<{ url: string; revision: number; data: T | null; error: string } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     void apiFetch<T>(url, { cache: 'no-store', signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setResult({ url, data, error: '' }); })
-      .catch(error => { if (!controller.signal.aborted) setResult({ url, data: null, error: error.message }); });
+      .then(data => { if (!controller.signal.aborted) setResult({ url, revision, data, error: '' }); })
+      .catch(error => { if (!controller.signal.aborted) setResult({ url, revision, data: null, error: error.message }); });
     return () => controller.abort();
   }, [url, revision]);
 
-  return result?.url === url ? result : { data: null, error: '' };
+  return result?.url === url ? { ...result, loading: result.revision !== revision } : { data: null, error: '', loading: true };
 }

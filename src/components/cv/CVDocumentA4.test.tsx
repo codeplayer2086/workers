@@ -44,6 +44,7 @@ test('all three documents use only the supplied full-width company frame', () =>
     assert.ok(!html.includes('LEGACY COMPANY TITLE'));
     assert.ok(!html.includes('LEGACY HEADER TEXT'));
     const empty = renderToStaticMarkup(<CVDocumentA4 candidate={candidate} company={{...company,cvHeaderPath:null}} template={template} language="EN" layout={layout} />);
+    assert.match(empty, /<header style="height:148\.8px;margin-bottom:10px;width:100%"><\/header>/);
     assert.ok(!empty.includes('old-logo.png'));
     assert.ok(!empty.includes('LEGACY COMPANY TITLE'));
   }
@@ -69,5 +70,19 @@ test('CV3 shows birth and passport dates as DD/MM/YYYY in both languages', () =>
   for (const language of ['EN', 'AR'] as const) {
     const html = renderToStaticMarkup(<CVDocumentA4 candidate={dates} company={null} template={null} language={language} layout="CV3" />);
     for (const displayed of ['15/08/1997', '07/11/2025', '06/11/2030']) assert.ok(html.includes(displayed));
+  }
+});
+
+test('CV and CV3 use larger type in their selected detail tables', () => {
+  const headings = {
+    CV: ['PERSONAL INFORMATION', 'LANGUAGE PROFICIENCY'],
+    CV3: ['PERSONAL INFORMATION', 'LANGUAGE KNOWN', 'PASSPORT DETAILS', 'WORK EXPERIENCE'],
+  } as const;
+  for (const layout of ['CV', 'CV3'] as const) {
+    const html = renderToStaticMarkup(<CVDocumentA4 candidate={candidate} company={null} template={null} language="EN" layout={layout} />);
+    for (const label of headings[layout]) {
+      assert.match(html, new RegExp(`<h3[^>]+font-size:13px[^>]*>${label}</h3><table[^>]+font-size:14px`));
+    }
+    assert.match(html, new RegExp(`<h3[^>]+font-size:11px[^>]*>${layout === 'CV' ? 'WORK EXPERIENCE' : 'EXPERIENCE'}</h3>`));
   }
 });

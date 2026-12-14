@@ -64,10 +64,12 @@ export function WorkerMultiStepForm({
   saveOnly = false,
   saveLabel = 'Save profile',
   requirePassportImage = false,
+  passportScan,
 }: {
   saveOnly?: boolean;
   saveLabel?: string;
   requirePassportImage?: boolean;
+  passportScan?: React.ReactNode;
   onDirtyChange?: (dirty: boolean) => void;
   approvalWorkflow?: boolean;
   initialWorker?: WorkerDetail;
@@ -224,7 +226,7 @@ export function WorkerMultiStepForm({
   };
 
   return (
-    <div className="space-y-6" onChangeCapture={() => onDirtyChange?.(true)}>
+    <div className="space-y-6">
       {formError && (
         <div
           role="alert"
@@ -234,7 +236,72 @@ export function WorkerMultiStepForm({
         </div>
       )}
 
-      <div className="space-y-8 rounded-xl border border-slate-200 bg-white p-6">
+      <section aria-label="Passport" className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+        <h2 className="font-display text-base font-semibold text-slate-900">Passport</h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3" onChangeCapture={() => onDirtyChange?.(true)}>
+          <div>
+            <label htmlFor="wkr-passport" className="block text-xs font-medium text-slate-700">
+              Passport No. *
+            </label>
+            <input
+              id="wkr-passport"
+              type="text"
+              required
+              value={form.passportNumber}
+              onChange={(e) => setForm({ ...form, passportNumber: e.target.value.toUpperCase() })}
+              placeholder="Passport No."
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm uppercase"
+            />
+          </div>
+          <div>
+            <label htmlFor="wkr-pissue" className="block text-xs font-medium text-slate-700">
+              Passport Issue Date
+            </label>
+            <input
+              id="wkr-pissue"
+              type="date"
+              value={form.passportIssueDate}
+              onChange={(e) => setForm({ ...form, passportIssueDate: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="wkr-pexpiry" className="block text-xs font-medium text-slate-700">
+              Passport Expiry Date
+            </label>
+            <input
+              id="wkr-pexpiry"
+              type="date"
+              value={form.passportExpiryDate}
+              onChange={(e) => setForm({ ...form, passportExpiryDate: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+        {passportScan}
+        {requirePassportImage && (
+          <div onChangeCapture={() => onDirtyChange?.(true)}>
+            <label htmlFor="wkr-passport-image" className="block space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+              <span className="block text-xs font-semibold text-slate-800">Passport information page *</span>
+              <input
+                id="wkr-passport-image"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                required
+                disabled={submitting}
+                onChange={event => {
+                  setPassportImage(event.target.files?.[0] ?? null);
+                  setFormError(null);
+                }}
+                className="block w-full min-w-0 text-xs text-slate-700 file:mr-2 file:rounded-lg file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:font-semibold"
+              />
+              <span className="block text-[11px] text-slate-500">Upload a clear JPG, PNG, or WebP image up to 12 MB.</span>
+            </label>
+          </div>
+        )}
+      </section>
+
+      <div className="space-y-8 rounded-xl border border-slate-200 bg-white p-6" onChangeCapture={() => onDirtyChange?.(true)}>
         {/* 1. Candidate Photographs */}
         <section className="space-y-3 border-b border-slate-100 pb-6">
           <div>
@@ -305,30 +372,12 @@ export function WorkerMultiStepForm({
               </div>
             </div>
           </div>
-          {requirePassportImage && (
-            <label htmlFor="wkr-passport-image" className="block space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
-              <span className="block text-xs font-semibold text-slate-800">Passport information page *</span>
-              <input
-                id="wkr-passport-image"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                required
-                disabled={submitting}
-                onChange={event => {
-                  setPassportImage(event.target.files?.[0] ?? null);
-                  setFormError(null);
-                }}
-                className="block w-full min-w-0 text-xs text-slate-700 file:mr-2 file:rounded-lg file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:font-semibold"
-              />
-              <span className="block text-[11px] text-slate-500">Upload a clear JPG, PNG, or WebP image up to 12 MB.</span>
-            </label>
-          )}
         </section>
 
-        {/* 2. Basic & Passport Grid (Fast 3-Column Layout like Reference Form) */}
+        {/* 2. Basic Information Grid (Fast 3-Column Layout like Reference Form) */}
         <section className="space-y-4 border-b border-slate-100 pb-6">
           <h2 className="font-display text-base font-semibold text-slate-900">
-            CV & Passport Information
+            CV Information
           </h2>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -358,21 +407,6 @@ export function WorkerMultiStepForm({
                 value={form.dateOfBirth}
                 onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="wkr-passport" className="block text-xs font-medium text-slate-700">
-                Passport No. *
-              </label>
-              <input
-                id="wkr-passport"
-                type="text"
-                required
-                value={form.passportNumber}
-                onChange={(e) => setForm({ ...form, passportNumber: e.target.value.toUpperCase() })}
-                placeholder="Passport No."
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular text-sm uppercase"
               />
             </div>
 
@@ -815,7 +849,7 @@ export function WorkerMultiStepForm({
           </div>
         </section>
 
-        {/* 6. Collapsible Optional Details: Passport Dates, GCC Returnee IDs, Internal Contact & Arabic Override */}
+        {/* 6. Collapsible Optional Details: GCC Returnee IDs, Internal Contact & Arabic Override */}
         <section>
           <button
             type="button"
@@ -823,7 +857,7 @@ export function WorkerMultiStepForm({
             className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
           >
             <span>
-              Optional Details: Passport Expiry, Border / Iqama, Internal Contact & Arabic Override
+              Optional Details: Border / Iqama, Internal Contact & Arabic Override
             </span>
             {showAdvanced ? (
               <ChevronUp className="h-4 w-4 text-slate-500" />
@@ -835,30 +869,6 @@ export function WorkerMultiStepForm({
           {showAdvanced && (
             <div className="mt-4 space-y-5 pt-2">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <div>
-                  <label htmlFor="wkr-pissue" className="block text-xs font-medium text-slate-700">
-                    Passport Issue Date
-                  </label>
-                  <input
-                    id="wkr-pissue"
-                    type="date"
-                    value={form.passportIssueDate}
-                    onChange={(e) => setForm({ ...form, passportIssueDate: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="wkr-pexpiry" className="block text-xs font-medium text-slate-700">
-                    Passport Expiry Date
-                  </label>
-                  <input
-                    id="wkr-pexpiry"
-                    type="date"
-                    value={form.passportExpiryDate}
-                    onChange={(e) => setForm({ ...form, passportExpiryDate: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
                 <div>
                   <label htmlFor="wkr-border" className="block text-xs font-medium text-slate-700">
                     KSA Border Number (Returnees)

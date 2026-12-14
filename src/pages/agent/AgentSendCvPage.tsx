@@ -12,10 +12,12 @@ import {
   MessageCircle,
   Search,
   Send,
+  UserPlus,
   Users,
   X,
   XCircle,
 } from 'lucide-react';
+import { AddCustomerDialog, type SavedAgentCustomer } from '../../components/common/AgentCustomerForm';
 import { PrivateImage } from '../../components/common/PrivateImage';
 import { BatchCvResultsPanel } from '../../components/cv/BatchCvResultsPanel';
 import { CVDocumentA4 } from '../../components/cv/CVDocumentA4';
@@ -30,13 +32,23 @@ import {
   parseSelectedWorkerIdsQuery,
   serializeWorkerIdsQuery,
 } from '../../lib/whatsapp-utils';
-import type { AgentCustomerItem, WorkerSummary } from '../../types/portal';
+import type { AgentCustomerItem, Company, WorkerSummary } from '../../types/portal';
 
 export function AgentSendCvPage() {
   const { t, isAr } = useCompanyLocale();
   const [cvLayout, setCvLayout] = useCvLayout();
   const { user, company, template } = useAuth();
+  const isStaff = user?.role === 'ADMIN' || user?.role === 'EMPLOYEE';
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const [staffCompanies, setStaffCompanies] = useState<Company[]>([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
+  const selectedStaffCompany = useMemo(
+    () => staffCompanies.find((c) => c.id === selectedCompanyId) ?? null,
+    [staffCompanies, selectedCompanyId]
+  );
+  const effectiveCompany = isStaff ? selectedStaffCompany : company;
+  const effectiveTemplate = isStaff ? (selectedStaffCompany?.template ?? null) : template;
 
   const [workers, setWorkers] = useState<WorkerSummary[]>([]);
   const [loadingWorkers, setLoadingWorkers] = useState(true);
@@ -46,6 +58,7 @@ export function AgentSendCvPage() {
   const [gatewayConfigured, setGatewayConfigured] = useState(true);
   const [loadingCustomers, setLoadingCustomers] = useState(true);
   const [customersError, setCustomersError] = useState<string | null>(null);
+  const [addingCustomer, setAddingCustomer] = useState(false);
 
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<string[]>(() =>
     parseSelectedWorkerIdsQuery(searchParams.get('workers'))
@@ -56,7 +69,7 @@ export function AgentSendCvPage() {
   const [occupationFilter, setOccupationFilter] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
 
-  const [language] = useState<CvLang>('EN');
+  const [language, setLanguage] = useState<CvLang>('EN');
   const [format, setFormat] = useState<'PDF' | 'PNG'>('PDF');
   const [caption, setCaption] = useState('');
   const [copiedCaption, setCopiedCaption] = useState(false);
@@ -105,7 +118,18 @@ export function AgentSendCvPage() {
 
   useEffect(() => {
     void loadDirectoryData();
-  }, []);
+    if (isStaff) {
+      apiFetch<Company[]>('/api/admin/companies')
+        .then((list) => {
+          setStaffCompanies(list);
+          setSelectedCompanyId((prev) => {
+            if (prev && list.some((c) => c.id === prev)) return prev;
+            return (list.find((c) => c.isActive) ?? list[0])?.id ?? '';
+          });
+        })
+        .catch(() => {});
+    }
+  }, [isStaff]);
 
   // Keep URL ?workers=... synced cleanly when agent modifies worker selection
   useEffect(() => {
@@ -114,7 +138,7 @@ export function AgentSendCvPage() {
     if (serialized === current) return;
     const next = new URLSearchParams(searchParams);
     if (serialized) next.set('workers', serialized);
-    else next.delete(t("workers"));
+    else next.delete('workers');
     setSearchParams(next, { replace: true });
   }, [selectedWorkerIds, searchParams, setSearchParams]);
 
@@ -145,8 +169,8 @@ export function AgentSendCvPage() {
   } = useBatchCvDispatch({
     gatewayConfigured,
     agentName: user?.fullName || t("Company"),
-    companyId: company?.id,
-    companyName: company?.nameEn || 'Recruitment Partner',
+    companyId: effectiveCompany?.id,
+    companyName: effectiveCompany?.nameEn || 'Recruitment Partner',
     onCompleted: () => {
       void refreshCustomersOnly();
     },
@@ -233,14 +257,25 @@ export function AgentSendCvPage() {
     return buildMultiWorkerWhatsAppCaption({
       customCaption: caption,
       agentName: user?.fullName || t("Company"),
-      companyName: company?.nameEn || 'Recruitment Partner',
+      companyName: effectiveCompany?.nameEn || 'Recruitment Partner',
       workers: selectedWorkers.map((w) => ({
         workerCode: w.workerCode,
         workerName: language === 'AR' ? w.fullNameAr || w.fullNameEn : w.fullNameEn,
       })),
       language,
     });
-  }, [selectedWorkers, caption, user?.fullName, company?.nameEn, language]);
+  }, [selectedWorkers, caption, user?.fullName, effectiveCompany?.nameEn, language]);
+
+  const handleCustomerAdded = ({ customer }: SavedAgentCustomer) => {
+    setCustomers((prev) => [customer, ...prev.filter((c) => c.id !== customer.id)]);
+    const eligible = gatewayConfigured
+      ? customer.whatsappStatus === 'VERIFIED'
+      : customer.whatsappStatus !== 'NOT_REGISTERED';
+    if (eligible) {
+      setSelectedCustomerIds((prev) => Array.from(new Set([...prev, customer.id])));
+    }
+    setAddingCustomer(false);
+  };
 
   const handleCopyCaption = async () => {
     if (!previewSignedCaption) return;
@@ -283,12 +318,12 @@ export function AgentSendCvPage() {
   return (
     <DashboardShell
       title={t("Send Worker CVs to Clients")}
-      breadcrumb={t("Company / Send CV")}
+      breadcrumb={isStaff ? 'Staff / Send CV' : t("Company / Send CV")}
       description={t("Select one or more published workers and householder clients to send separate branded CVs.")}
       primaryAction={
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <Link to="/agent/candidates" className="portal-action whitespace-nowrap shrink-0">{t("Browse Workers")}</Link>
-          <Link to="/agent/customers" className="portal-action whitespace-nowrap shrink-0">{t("My Customers")}</Link>
+          <Link to={isStaff ? '/employee/workers' : '/agent/candidates'} className="portal-action whitespace-nowrap shrink-0">{t("Browse Workers")}</Link>
+          <Link to="/agent/customers" className="portal-action whitespace-nowrap shrink-0">{isStaff ? 'Customers' : t("My Customers")}</Link>
         </div>
       }
     >
@@ -506,7 +541,7 @@ export function AgentSendCvPage() {
                       : t("Choose clients to generate direct WhatsApp links for.")}
                   </p>
                 </div>
-                <div className="flex items-center gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
                   <span className="font-mono-tabular font-semibold text-slate-800">
                     {selectedCustomers.length} selected
                   </span>
@@ -524,6 +559,14 @@ export function AgentSendCvPage() {
                       className="font-semibold text-slate-500 hover:text-slate-800 whitespace-nowrap"
                     >{t("Clear")}</button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setAddingCustomer(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t("Add Customer")}</span>
+                  </button>
                 </div>
               </div>
 
@@ -549,10 +592,20 @@ export function AgentSendCvPage() {
                       ? t("Add or verify householder numbers in My Customers before sending automated CVs.")
                       : t("Add householder contacts in My Customers to share worker CVs via WhatsApp.")}
                   </p>
-                  <Link
-                    to="/agent/customers"
-                    className="portal-action portal-action-primary mt-3 whitespace-nowrap shrink-0"
-                  >{t("Manage My Customers")}</Link>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddingCustomer(true)}
+                      className="portal-action portal-action-primary whitespace-nowrap shrink-0"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{t("Add Customer")}</span>
+                    </button>
+                    <Link
+                      to="/agent/customers"
+                      className="portal-action whitespace-nowrap shrink-0"
+                    >{isStaff ? 'Manage Customers' : t("Manage My Customers")}</Link>
+                  </div>
                 </div>
               ) : (
                 <>
@@ -625,13 +678,50 @@ export function AgentSendCvPage() {
                   <span>{t("3. CV Package & Dispatch")}</span>
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Branded for {company?.nameEn || 'your agency'} · Separate CV file per worker.
+                  Branded for {effectiveCompany?.nameEn || 'your agency'} · Separate CV file per worker.
                 </p>
               </div>
 
+              {isStaff && staffCompanies.length > 0 && (
+                <div>
+                  <label htmlFor="send-cv-company-header" className="block text-xs font-semibold text-slate-700">
+                    Company CV Header
+                  </label>
+                  <select
+                    id="send-cv-company-header"
+                    value={selectedCompanyId}
+                    onChange={(e) => setSelectedCompanyId(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                  >
+                    {staffCompanies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Bilingual document format controls */}
-              <div className="grid grid-cols-1 gap-3">
-<div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <span className="block text-xs font-semibold text-slate-700">{t("CV Language")}</span>
+                  <div role="group" aria-label={t("CV Language")} className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+                    {(['EN', 'AR'] as const).map((lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => setLanguage(lang)}
+                        className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          language === lang ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {lang === 'EN' ? 'English' : 'العربية'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
                   <span className="block text-xs font-semibold text-slate-700">{t("Attachment Format")}</span>
                   <div
                     role="group"
@@ -822,11 +912,17 @@ export function AgentSendCvPage() {
                   layout={cvLayout}
             ref={offscreenCvRef}
             candidate={renderTargetWorker}
-            company={company}
-            template={template}
+            company={effectiveCompany}
+            template={effectiveTemplate}
             language={renderLanguage}
           />
         </div>
+      )}
+      {addingCustomer && (
+        <AddCustomerDialog
+          onClose={() => setAddingCustomer(false)}
+          onSaved={handleCustomerAdded}
+        />
       )}
     </DashboardShell>
   );

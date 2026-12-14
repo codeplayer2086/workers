@@ -14,7 +14,7 @@ test('stage counts include other stages within the filtered worker scope and ove
   const contacted = directoryLifecycleResults(rows, 'contacted', 'updated', 'desc');
   assert.deepEqual(contacted.workers.map(row => row.id), ['early', 'late']);
   assert.equal(contacted.total, 3);
-  assert.deepEqual(contacted.counts, { pending_contact: 1, contacted: 2, successful_contract: 0, problematic_contract: 1, return: 0 });
+  assert.deepEqual(contacted.counts, { pending_contact: 1, contacted: 2, flight: 0, successful_contract: 0, problematic_contract: 1, return: 0 });
   const problems = directoryLifecycleResults(rows, 'problematic_contract', 'updated', 'desc');
   assert.deepEqual(problems.workers.map(row => row.id), ['early']);
   assert.equal(problems.counts.contacted, 2);
@@ -52,6 +52,7 @@ test('directory tabs count each worker once in All and share active problems wit
     { ...base, id: 'pending', status: 'CONTRACTED', currentPlacementId: 'old-placement' },
     { ...base, id: 'active', status: 'CONTRACTED', currentPlacementId: 'active-placement', lifecycle: rows[1].lifecycle },
     { ...base, id: 'problem', status: 'CONTRACTED', currentPlacementId: 'problem-placement', lifecycle: rows[2].lifecycle },
+    { ...base, id: 'flight', status: 'CONTRACTED', currentPlacementId: 'flight-placement', lifecycle: { status: 'flight' as const } },
     { ...base, id: 'completed', status: 'CONTRACTED', currentPlacementId: 'completed-placement', lifecycle: { status: 'successful_contract' as const } },
     { ...base, id: 'legacy-return', status: 'UNPUBLISHED', lifecycle: { status: 'return' as const } },
     { ...base, id: 'rejected', status: 'REJECTED' },
@@ -60,9 +61,10 @@ test('directory tabs count each worker once in All and share active problems wit
   const all = directoryTabResults(workers, 'all');
   assert.equal(new Set(all.workers.map(worker => worker.id)).size, workers.length);
   assert.deepEqual(all.tabCounts, {
-    all: 9, 'not-published': 2, published: 1, contracted: 3, problems: 1, 'successful-contract': 1, returned: 1,
+    all: 10, 'not-published': 2, published: 1, contracted: 3, flight: 1, problems: 1, 'successful-contract': 1, returned: 1,
   });
   assert.deepEqual(directoryTabResults(workers, 'contracted').workers.map(worker => worker.id), ['pending', 'active', 'problem']);
+  assert.deepEqual(directoryTabResults(workers, 'flight').workers.map(worker => worker.id), ['flight']);
   assert.deepEqual(directoryTabResults(workers, 'problems').workers.map(worker => worker.id), ['problem']);
   assert.deepEqual(directoryTabResults(workers, 'successful-contract').workers.map(worker => worker.id), ['completed']);
   assert.deepEqual(directoryTabResults(workers, 'returned').workers.map(worker => worker.id), ['legacy-return']);
@@ -80,4 +82,13 @@ test('republishing a returned worker clears the current return without losing it
     ...unplaced, currentPlacementId: 'new-placement', lifecycle: { status: 'contacted' },
     latestDirectoryStatusEvent: 'CONTRACT_RETURNED',
   }), 'contracted');
+});
+
+test('a problem after a recorded flight appears under Flight and Problems', () => {
+  const lifecycle = { ...emptyLifecycle(), status: 'problematic_contract' as const, flightDate: '2026-12-10' };
+  const worker = { id: 'flight-problem', updatedAt: '2026-12-12', directoryCategory: 'problems' as const, lifecycle };
+  assert.deepEqual(directoryTabResults([worker], 'flight').workers, [worker]);
+  assert.deepEqual(directoryTabResults([worker], 'contracted').workers, []);
+  assert.deepEqual(directoryTabResults([worker], 'problems').workers, [worker]);
+  assert.deepEqual(directoryLifecycleResults([worker], 'flight', 'updated', 'desc').workers, [worker]);
 });

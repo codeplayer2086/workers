@@ -21,7 +21,7 @@ export function availableWorkerRequests(operations:Record<string,any>,profile:Re
  const result:ApprovalKind[]=[];
  if(!workerCoreMissing(profile).length)result.push('publish');
  if(!operations.current_placement_id){if(operations.published)result.push('place');result.push('archive');}
- else if(stage==='contacted')result.push('success');
+ else if(stage==='flight')result.push('success');
  else if(stage==='problematic_contract')result.push('return');
  else if(stage==='successful_contract')result.push('release');
  return result;

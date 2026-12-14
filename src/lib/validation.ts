@@ -241,6 +241,7 @@ export const createAgentCustomerSchema = z.object({
 
 export const sendCvWhatsAppSchema = z.object({
   workerId: z.string().trim().min(1, 'Candidate selection is required'),
+  companyId: z.string().trim().min(1).max(64).optional().nullable(),
   customerIds: z
     .array(z.string().trim().min(1))
     .min(1, 'Select at least one verified householder recipient')

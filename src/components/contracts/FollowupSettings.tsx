@@ -16,7 +16,7 @@ export function FollowupSettings({ onClose }: { onClose: () => void }) {
   }, []);
   return <dialog ref={ref} aria-labelledby="followup-settings-title" onCancel={event => { event.preventDefault(); if (!saving) onClose(); }} style={{ width: 'calc(100% - 2rem)' }} className="m-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 text-slate-900 shadow-xl backdrop:bg-slate-900/40">
     <h2 id="followup-settings-title" className="text-lg font-semibold">Countdown settings</h2>
-    <p className="my-3 text-sm text-slate-600">Applies when a worker is marked as Contacted. Existing dates and deadlines stay unchanged. When the countdown finishes, a contract becomes successful automatically unless a problem is unresolved.</p>
+    <p className="my-3 text-sm text-slate-600">The duration is applied when a flight date is recorded. When the countdown finishes, the contract becomes successful automatically unless a problem is unresolved.</p>
     <form onSubmit={async event => {
       event.preventDefault(); if (saving || loading) return; setSaving(true); setError('');
       try { await apiFetch('/api/contracts/settings', { method: 'PUT', body: JSON.stringify({ durationDays: Number(days) }) }); onClose(); }

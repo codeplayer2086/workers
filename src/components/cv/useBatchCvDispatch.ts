@@ -418,6 +418,7 @@ export function useBatchCvDispatch({
               method: 'POST',
               body: JSON.stringify({
                 workerId: detail.id,
+                companyId: companyId || undefined,
                 placementId: detail.placementId,
                 customerIds,
                 language,

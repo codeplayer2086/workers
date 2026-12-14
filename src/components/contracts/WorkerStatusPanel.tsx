@@ -1,11 +1,12 @@
 import { formatDate } from '../../lib/date-format';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../lib/api';
+import { createBrowserRequestId } from '../../lib/browser-request-id';
 import { ContractCountdown } from './ContractLifecyclePanel';
 import { emptyLifecycle } from '../../lib/worker-directory-lifecycle';
 import type { Company } from '../../types/portal';
 
-type ModalKind = 'contact' | 'report_problem' | 'solve' | 'return';
+type ModalKind = 'contact' | 'flight' | 'report_problem' | 'solve' | 'return';
 
 const statusBadgeClasses: Record<string, string> = {
   archived: 'bg-slate-200 text-slate-700',
@@ -14,6 +15,7 @@ const statusBadgeClasses: Record<string, string> = {
   published: 'bg-emerald-50 text-emerald-800',
   pending_contact: 'bg-slate-100 text-slate-700',
   contacted: 'bg-sky-50 text-sky-800',
+  flight: 'bg-indigo-50 text-indigo-800',
   problematic_contract: 'bg-amber-50 text-amber-900',
   successful_contract: 'bg-emerald-50 text-emerald-800',
   return: 'bg-rose-50 text-rose-800',
@@ -22,13 +24,12 @@ const statusBadgeClasses: Record<string, string> = {
 const successMessages: Record<string, string> = {
   publish: 'Published. Companies can now view this worker.',
   unpublish: 'Unpublished.',
-  contact: 'Marked as Contracted and countdown saved.',
+  contact: 'Marked as Contacted.',
+  flight: 'Flight recorded.',
   report_problem: 'Problem reported.',
   solve: 'Problem resolved. Original contract dates are preserved.',
   return: 'Worker returned. Placement ended and countdown stopped.',
 };
-
-const localToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 export function WorkerStatusPanel({
   workerId,
@@ -40,7 +41,7 @@ export function WorkerStatusPanel({
 }: {
   workerId: string;
   data: any;
-  onChanged: () => Promise<unknown>;
+  onChanged: (signal?: AbortSignal) => Promise<unknown>;
   disabled?: boolean;
   serialize?: <T>(task: () => Promise<T>) => Promise<T>;
   onBusyChange?: (busy: boolean) => void;
@@ -55,9 +56,7 @@ export function WorkerStatusPanel({
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState('');
   const [companyError, setCompanyError] = useState('');
-  const [selectionDate, setSelectionDate] = useState('');
-  const [customDeadline, setCustomDeadline] = useState(false);
-  const [deadlineDate, setDeadlineDate] = useState('');
+  const [flightDate, setFlightDate] = useState('');
   const [problemNotes, setProblemNotes] = useState('');
   const [comment, setComment] = useState('');
   const [days, setDays] = useState<number | null>(null);
@@ -69,7 +68,7 @@ export function WorkerStatusPanel({
   const inFlightRef = useRef(false);
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
-  const requestIdRef = useRef<string | null>(null);
+  const attemptRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const isBusy = busy || disabled;
@@ -79,10 +78,17 @@ export function WorkerStatusPanel({
   }, [busy, onBusyChange]);
 
   useEffect(() => {
+    if (modal !== 'flight') return;
+    let active = true;
     void apiFetch<{ durationDays: number }>('/api/contracts/settings', { cache: 'no-store' })
-      .then((settings) => setDays(settings.durationDays))
+      .then((settings) => {
+        if (active) setDays(settings.durationDays);
+      })
       .catch(() => {});
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [modal]);
 
   useEffect(() => {
     if (modal !== 'contact' || current) return;
@@ -98,10 +104,10 @@ export function WorkerStatusPanel({
     return () => {
       active = false;
     };
-  }, [modal, current]);
+  }, [modal, current?.id]);
 
   useEffect(() => {
-    if (!current || !['contacted', 'problematic_contract'].includes(state.status)) return;
+    if (!current || !['flight', 'problematic_contract'].includes(state.status)) return;
     const timer = setInterval(() => {
       if (!inFlightRef.current && !disabledRef.current) {
         void onChanged().catch(() => {});
@@ -116,7 +122,8 @@ export function WorkerStatusPanel({
     const stillValid =
       !archived &&
       ((modal === 'contact' && ((!current && published) || (current && state.status === 'pending_contact'))) ||
-        (modal === 'report_problem' && !!current && state.status === 'contacted') ||
+        (modal === 'flight' && !!current && state.status === 'contacted') ||
+        (modal === 'report_problem' && !!current && state.status === 'flight') ||
         ((modal === 'solve' || modal === 'return') && !!current && state.status === 'problematic_contract'));
     if (!stillValid) {
       setModal(null);
@@ -130,14 +137,12 @@ export function WorkerStatusPanel({
   function openModal(kind: ModalKind) {
     if (isBusy || inFlightRef.current) return;
     triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    requestIdRef.current = crypto.randomUUID();
+    attemptRef.current = null;
     setError('');
     setModalError('');
     setMessage('');
     setCompanyId(current?.company_id || '');
-    setSelectionDate('');
-    setCustomDeadline(false);
-    setDeadlineDate('');
+    setFlightDate('');
     setProblemNotes('');
     setComment('');
     setModal(kind);
@@ -147,7 +152,7 @@ export function WorkerStatusPanel({
     if (isBusy || inFlightRef.current) return;
     setModal(null);
     setModalError('');
-    requestIdRef.current = null;
+    attemptRef.current = null;
     const trigger = triggerRef.current;
     triggerRef.current = null;
     requestAnimationFrame(() => trigger?.focus());
@@ -202,23 +207,28 @@ export function WorkerStatusPanel({
     setError('');
     setModalError('');
     setMessage('');
-    const requestId = requestIdRef.current || crypto.randomUUID();
-    requestIdRef.current = requestId;
-    const execute = async () => {
-      await apiFetch(`/api/worker-workspace/${workerId}/status`, {
-        method: 'POST',
-        body: JSON.stringify({
-          action,
-          requestId,
-          expectedVersion: data.operations.version,
-          ...extra,
-        }),
-      });
-      await onChanged();
-    };
+    const controller = new AbortController();
     try {
+      const input = { action, expectedVersion: data.operations.version, ...extra };
+      const fingerprint = JSON.stringify(input);
+      if (attemptRef.current?.fingerprint !== fingerprint) {
+        attemptRef.current = { fingerprint, requestId: createBrowserRequestId() };
+      }
+      const { requestId } = attemptRef.current;
+      const execute = async () => {
+        const timeout = window.setTimeout(() => controller.abort(), 15_000);
+        try {
+          await apiFetch(`/api/worker-workspace/${workerId}/status`, {
+            method: 'POST',
+            body: JSON.stringify({ ...input, requestId }),
+            signal: controller.signal,
+          });
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      };
       await (serialize ? serialize(execute) : execute());
-      requestIdRef.current = null;
+      attemptRef.current = null;
       if (fromModal) {
         const trigger = triggerRef.current;
         triggerRef.current = null;
@@ -226,15 +236,21 @@ export function WorkerStatusPanel({
         requestAnimationFrame(() => trigger?.focus());
       }
       setMessage(successMessages[action] || 'Status updated.');
+      try {
+        await onChanged(AbortSignal.timeout(15_000));
+      } catch {
+        setError('The status was saved, but the worker details could not reload. Refresh the page for the latest status.');
+      }
     } catch (reason) {
-      const msg = reason instanceof Error ? reason.message : 'Status update failed.';
-      requestIdRef.current = crypto.randomUUID();
+      const msg = controller.signal.aborted
+        ? 'The server did not confirm the save. Press Save again to check or finish saving.'
+        : reason instanceof Error ? reason.message : 'Status update failed.';
       if (fromModal) {
         setModalError(msg);
       } else {
         setError(msg);
       }
-      await onChanged().catch(() => {});
+      if (!controller.signal.aborted) void onChanged(AbortSignal.timeout(15_000)).catch(() => {});
     } finally {
       inFlightRef.current = false;
       setBusy(false);
@@ -252,22 +268,12 @@ export function WorkerStatusPanel({
         dialogRef.current?.querySelector<HTMLSelectElement>('select')?.focus();
         return;
       }
-      if (customDeadline && !deadlineDate) {
-        setModalError('Select a custom deadline date or uncheck custom deadline.');
-        dialogRef.current?.querySelector<HTMLInputElement>('input[name="deadline"]')?.focus();
-        return;
-      }
-      void act(
-        'contact',
-        {
-          companyId: resolvedCompanyId,
-          ...(selectionDate ? { contactedAt: new Date(`${selectionDate}T00:00:00`).toISOString() } : {}),
-          ...(customDeadline && deadlineDate
-            ? { countdownDeadline: new Date(`${deadlineDate}T23:59:59.999`).toISOString() }
-            : {}),
-        },
-        true
-      );
+      void act('contact', { companyId: resolvedCompanyId }, true);
+      return;
+    }
+
+    if (modal === 'flight') {
+      void act('flight', { flightDate }, true);
       return;
     }
 
@@ -304,7 +310,10 @@ export function WorkerStatusPanel({
         return { key: 'pending_contact', label: 'Not contacted', detail: current.companyName };
       }
       if (state.status === 'contacted') {
-        return { key: 'contacted', label: 'Contracted', detail: current.companyName };
+        return { key: 'contacted', label: 'Contacted', detail: current.companyName };
+      }
+      if (state.status === 'flight') {
+        return { key: 'flight', label: 'Flight', detail: current.companyName };
       }
       if (state.status === 'problematic_contract') {
         return { key: 'problematic_contract', label: 'Problem', detail: current.companyName };
@@ -316,7 +325,7 @@ export function WorkerStatusPanel({
     if (published) return { key: 'published', label: 'Published', detail: 'Available to companies' };
     if (state.status === 'return') return { key: 'return', label: 'Returned', detail: 'Unpublished' };
     return data.worker.status === 'DRAFT'
-      ? { key: 'draft', label: 'Draft', detail: 'Not yet published' }
+      ? { key: 'draft', label: 'New', detail: 'Not yet published' }
       : { key: 'unpublished', label: 'Unpublished', detail: 'Hidden from companies' };
   })();
 
@@ -332,8 +341,8 @@ export function WorkerStatusPanel({
             <div className="mt-1 flex flex-wrap items-center gap-2">
               {current && state.status === 'problematic_contract' ? (
                 <>
-                  <span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${statusBadgeClasses.contacted}`}>
-                    Contracted
+                  <span className={`rounded-md px-2.5 py-1 text-base font-semibold ${statusBadgeClasses[state.flightDate ? 'flight' : 'contacted']}`}>
+                    {state.flightDate ? 'Flight' : 'Contacted'}
                   </span>
                   <span
                     className={`rounded-md px-2.5 py-1 text-xs font-semibold ${statusBadgeClasses.problematic_contract}`}
@@ -343,7 +352,7 @@ export function WorkerStatusPanel({
                 </>
               ) : (
                 <span
-                  className={`rounded-md px-2.5 py-1 text-xs font-semibold ${statusBadgeClasses[statusDescriptor.key]}`}
+                  className={`rounded-md px-2.5 py-1 font-semibold ${['draft', 'contacted', 'flight'].includes(statusDescriptor.key) ? 'text-base' : 'text-xs'} ${statusBadgeClasses[statusDescriptor.key]}`}
                 >
                   {statusDescriptor.label}
                 </span>
@@ -357,15 +366,24 @@ export function WorkerStatusPanel({
 
             {current && state.status !== 'pending_contact' && (
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                <span>Contract date: {formatDate(state.contactedAt)}</span>
-                <span>Deadline: {formatDate(state.countdownDeadline)}</span>
-                <span>
-                  {state.status === 'successful_contract' ? (
-                    <>Completed: {formatDate(state.completedAt)}</>
-                  ) : (
-                    <ContractCountdown state={state} />
-                  )}
-                </span>
+                {state.contactedAt && <span>Contact date: {formatDate(state.contactedAt)}</span>}
+                {state.flightDate && <span>Flight date: {formatDate(state.flightDate)}</span>}
+                {state.countdownDeadline && (state.flightDate || state.status === 'successful_contract') && (
+                  <span>Deadline: {formatDate(state.countdownDeadline)}</span>
+                )}
+                {state.status === 'successful_contract' ? (
+                  <span>Completed: {formatDate(state.completedAt)}</span>
+                ) : state.flightDate && (
+                  <ContractCountdown
+                    state={state}
+                    serverTime={data.serverTime}
+                    onExpired={() => {
+                      if (!inFlightRef.current && !disabledRef.current) {
+                        void onChanged().catch(() => {});
+                      }
+                    }}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -399,29 +417,28 @@ export function WorkerStatusPanel({
                     onClick={() => openModal('contact')}
                     className="rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40"
                   >
-                    Mark as Contracted
+                    Mark as Contacted
                   </button>
                 </>
               )}
 
               {current && state.status === 'pending_contact' && (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => openModal('contact')}
-                  className="rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40"
-                >
-                  Mark as Contracted
+                <button type="button" disabled={isBusy} onClick={() => void act('contact')}
+                  className="rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-40">
+                  Mark as Contacted
                 </button>
               )}
 
               {current && state.status === 'contacted' && (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => openModal('report_problem')}
-                  className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
-                >
+                <button type="button" disabled={isBusy} onClick={() => openModal('flight')}
+                  className="rounded-lg bg-indigo-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-40">
+                  Mark as Flight
+                </button>
+              )}
+
+              {current && state.status === 'flight' && (
+                <button type="button" disabled={isBusy} onClick={() => openModal('report_problem')}
+                  className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40">
                   Report a Problem
                 </button>
               )}
@@ -507,9 +524,11 @@ export function WorkerStatusPanel({
             <form onSubmit={handleModalSubmit} className="space-y-4">
               <h2 id="worker-status-modal-title" className="text-lg font-bold text-slate-900">
                 {modal === 'contact'
-                  ? 'Mark as Contracted'
-                  : modal === 'report_problem'
-                    ? 'Report a Problem'
+                  ? 'Mark as Contacted'
+                  : modal === 'flight'
+                    ? 'Mark as Flight'
+                    : modal === 'report_problem'
+                      ? 'Report a Problem'
                     : modal === 'solve'
                       ? 'Resolve Problem'
                       : 'Return Worker'}
@@ -538,7 +557,6 @@ export function WorkerStatusPanel({
                         onChange={(event) => {
                           setCompanyId(event.target.value);
                           setModalError('');
-                          requestIdRef.current = crypto.randomUUID();
                         }}
                         className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
                       >
@@ -556,58 +574,26 @@ export function WorkerStatusPanel({
                       {companyError}
                     </p>
                   )}
-                  <label className="block text-sm text-slate-700">
-                    Contract date (optional)
-                    <input
-                      type="date"
-                      name="selectionDate"
-                      aria-label="Selection date"
-                      max={localToday()}
-                      value={selectionDate}
-                      onChange={(event) => {
-                        setSelectionDate(event.target.value);
-                        setModalError('');
-                        requestIdRef.current = crypto.randomUUID();
-                      }}
-                      className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
-                    />
-                    <span className="mt-1 block text-xs text-slate-500">Leave blank to use today.</span>
-                  </label>
-                  <p className="text-xs text-slate-500">
-                    {days != null
-                      ? `The countdown is ${days} days from the contract date.`
-                      : 'The countdown uses the duration set by an admin.'}
-                  </p>
-                  <label className="flex items-center gap-2 text-sm text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={customDeadline}
-                      onChange={(event) => {
-                        setCustomDeadline(event.target.checked);
-                        setModalError('');
-                        requestIdRef.current = crypto.randomUUID();
-                      }}
-                    />
-                    <span>Set a custom deadline</span>
-                  </label>
-                  {customDeadline && (
-                    <label className="block text-sm text-slate-700">
-                      Custom deadline
-                      <input
-                        type="date"
-                        name="deadline"
-                        aria-label="Custom deadline"
-                        value={deadlineDate}
-                        onChange={(event) => {
-                          setDeadlineDate(event.target.value);
-                          setModalError('');
-                          requestIdRef.current = crypto.randomUUID();
-                        }}
-                        className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
-                      />
-                    </label>
-                  )}
                 </>
+              )}
+
+              {modal === 'flight' && (
+                <label className="block text-sm text-slate-700">
+                  Flight date
+                  <input
+                    type="date"
+                    required
+                    value={flightDate}
+                    onChange={(event) => {
+                      setFlightDate(event.target.value);
+                      setModalError('');
+                    }}
+                    className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
+                  />
+                  <span className="mt-1 block text-xs text-slate-500">
+                    {days == null ? 'The countdown starts from this date.' : `The ${days}-day countdown starts from this date.`}
+                  </span>
+                </label>
               )}
 
               {modal === 'report_problem' && (
@@ -628,7 +614,6 @@ export function WorkerStatusPanel({
                       onChange={(event) => {
                         setProblemNotes(event.target.value);
                         setModalError('');
-                        requestIdRef.current = crypto.randomUUID();
                       }}
                       className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white p-3 text-sm"
                     />
@@ -640,8 +625,9 @@ export function WorkerStatusPanel({
                 <>
                   <p className="text-xs text-slate-600">
                     Resolving removes the worker from Problem while keeping the contract with{' '}
-                    {current?.companyName || 'the hiring company'} and its original dates. If the deadline has passed,
-                    the contract completes automatically.
+                    {current?.companyName || 'the hiring company'}. {state.flightDate
+                      ? 'The flight deadline is kept. If it has passed, the contract completes on resolution.'
+                      : 'The worker returns to Contacted.'}
                   </p>
                   <label className="block text-sm text-slate-700">
                     Comment (optional)
@@ -653,7 +639,6 @@ export function WorkerStatusPanel({
                       onChange={(event) => {
                         setComment(event.target.value);
                         setModalError('');
-                        requestIdRef.current = crypto.randomUUID();
                       }}
                       className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white p-3 text-sm"
                     />
@@ -665,7 +650,7 @@ export function WorkerStatusPanel({
                 <>
                   <p className="text-xs text-slate-600">
                     Confirm returning this worker from <strong>{current?.companyName || 'the hiring company'}</strong>?
-                    This ends the placement, stops the countdown, and moves the worker to Returned as unpublished.
+                    This ends the placement and moves the worker to Returned as unpublished.
                   </p>
                   <label className="block text-sm text-slate-700">
                     Comment (optional)
@@ -677,7 +662,6 @@ export function WorkerStatusPanel({
                       onChange={(event) => {
                         setComment(event.target.value);
                         setModalError('');
-                        requestIdRef.current = crypto.randomUUID();
                       }}
                       className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white p-3 text-sm"
                     />
@@ -709,7 +693,9 @@ export function WorkerStatusPanel({
                     ? 'Saving…'
                     : modal === 'contact'
                       ? 'Confirm'
-                      : modal === 'report_problem'
+                      : modal === 'flight'
+                        ? 'Save flight date'
+                        : modal === 'report_problem'
                         ? 'Report problem'
                         : modal === 'solve'
                           ? 'Resolve Problem'

@@ -6,7 +6,8 @@ export const WORKER_DIRECTORY_TABS = [
   { value: 'all', label: 'All' },
   { value: 'not-published', label: 'Not Published' },
   { value: 'published', label: 'Published' },
-  { value: 'contracted', label: 'Contracted' },
+  { value: 'contracted', label: 'Contacted' },
+  { value: 'flight', label: 'Flight' },
   { value: 'problems', label: 'Problems' },
   { value: 'successful-contract', label: 'Successful Contract' },
   { value: 'returned', label: 'Returned' },
@@ -31,6 +32,7 @@ export function workerDirectoryCategory(worker: DirectoryStatus): WorkerDirector
   if (worker.currentPlacementId) {
     if (worker.lifecycle.status === 'problematic_contract') return 'problems';
     if (worker.lifecycle.status === 'successful_contract') return 'successful-contract';
+    if (worker.lifecycle.status === 'flight') return 'flight';
     return 'contracted';
   }
   if (worker.published) return 'published';
@@ -40,16 +42,16 @@ export function workerDirectoryCategory(worker: DirectoryStatus): WorkerDirector
   return null;
 }
 
-export function directoryTabResults<T extends { directoryCategory: WorkerDirectoryCategory | null }>(
+export function directoryTabResults<T extends { directoryCategory: WorkerDirectoryCategory | null; lifecycle?: Pick<LifecycleState, 'flightDate'> }>(
   rows: T[], tab: WorkerDirectoryTab,
 ) {
   const tabCounts = Object.fromEntries(WORKER_DIRECTORY_TABS.map(({ value }) => [value, 0])) as Record<WorkerDirectoryTab, number>;
   tabCounts.all = rows.length;
-  const workers = rows.filter(({ directoryCategory }) => {
+  const workers = rows.filter(({ directoryCategory, lifecycle }) => {
     if (directoryCategory) tabCounts[directoryCategory]++;
-    const hasProblem = directoryCategory === 'problems';
-    if (hasProblem) tabCounts.contracted++;
-    return tab === 'all' || tab === directoryCategory || (tab === 'contracted' && hasProblem);
+    const placementTab = directoryCategory === 'problems' ? (lifecycle?.flightDate ? 'flight' : 'contracted') : null;
+    if (placementTab) tabCounts[placementTab]++;
+    return tab === 'all' || tab === directoryCategory || tab === placementTab;
   });
   return { workers, tabCounts };
 }
@@ -58,11 +60,13 @@ export function directoryLifecycleResults<T extends { id: string; updatedAt: str
   const counts = Object.fromEntries(LIFECYCLE_STATUSES.map(status => [status, 0])) as Record<LifecycleStatus, number>;
   for (const row of rows) {
     counts[row.lifecycle.status]++;
-    if (row.lifecycle.status === 'problematic_contract') counts.contacted++;
+    if (row.lifecycle.status === 'problematic_contract') counts[row.lifecycle.flightDate ? 'flight' : 'contacted']++;
   }
   const workers = rows.filter(row => {
     if (!stage) return true;
-    if (stage === 'contacted') return row.lifecycle.status === 'contacted' || row.lifecycle.status === 'problematic_contract';
+    if (row.lifecycle.status === 'problematic_contract') {
+      return stage === 'problematic_contract' || stage === (row.lifecycle.flightDate ? 'flight' : 'contacted');
+    }
     return row.lifecycle.status === stage;
   });
   const time = (row: T) => sort === 'contact' ? row.lifecycle.contactedAt : sort === 'deadline' ? row.lifecycle.countdownDeadline : row.updatedAt;

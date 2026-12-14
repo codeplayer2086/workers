@@ -8,8 +8,9 @@ import path from 'node:path';
 import { pool } from '../db/index.ts';
 import { requireAuth, requireRole, type AuthRequest } from './server-auth.ts';
 import { companyCanRead, companySafeProfile, workerCoreMissing } from './worker-operations-policy.ts';
-import { decode, initializeWorker, transaction, event, workerProfile, projectLifecycle } from './worker-operations-service.ts';
+import { archiveWorker, decode, initializeWorker, transaction, event, workerProfile, projectLifecycle } from './worker-operations-service.ts';
 import { directoryLifecycleResults, directoryTabResults, emptyLifecycle, isWorkerDirectoryTab, workerDirectoryCategory } from './worker-directory-lifecycle.ts';
+import { matchesWorkerDirectoryFilters } from './worker-directory-filters.ts';
 import { LifecycleError } from './contract-lifecycle.ts';
 import { resolveUploadRoot } from './runtime-config.ts';
 import { changeWorkerStatus, completeExpiredWorkerContracts, WORKER_STATUS_ACTIONS } from './worker-status-service.ts';
@@ -29,6 +30,10 @@ export function installWorkerOperations(app:Express){
   const q=req.query;
   const tab=q.tab ?? 'all';
   if (!isWorkerDirectoryTab(tab)) throw new LifecycleError('Invalid worker tab',400);
+  const view=String(q.view||'all');
+  if (view === 'archived' && req.currentUser!.role !== 'ADMIN') {
+    throw new LifecycleError('Only admins can list archived workers.', 403);
+  }
   await initializeAll();
   const [rows]=await pool.query<RowDataPacket[]>(`
     SELECT w.*,o.version AS operations_version,o.published,o.archived,o.current_placement_id,
@@ -50,13 +55,33 @@ export function installWorkerOperations(app:Express){
   const [requests]=await pool.query<RowDataPacket[]>("SELECT * FROM worker_approvals WHERE status IN ('pending','changes_requested') ORDER BY requested_at DESC");
   let workers:any[]=rows.map(r=>{const w=workerProfile(r);return {...w,placedAt:r.placement_started_at?new Date(r.placement_started_at).toISOString():null,missingItems:workerCoreMissing(w),lifecycle:decode(r.placement_state)||(r.last_contract_status==='return'?{...emptyLifecycle(),status:'return'}:emptyLifecycle()),documentCount:Number(docStats.find(d=>d.worker_id===r.id)?.count||0),documentWarning:!docStats.some(d=>d.worker_id===r.id)||(!!r.passport_expiry_date&&new Date(r.passport_expiry_date).getTime()<Date.now()+180*86400000)||docStats.some(d=>d.worker_id===r.id&&d.expiry&&new Date(d.expiry).getTime()<Date.now()+30*86400000),pendingApprovals:requests.filter(a=>a.worker_id===r.id&&a.status==='pending'&&(req.currentUser!.role==='ADMIN'||a.requested_by===req.currentUser!.id)).length};});
   const [returned]=await pool.query<RowDataPacket[]>("SELECT DISTINCT worker_id FROM worker_placements WHERE JSON_UNQUOTE(JSON_EXTRACT(state,'$.status'))='return'");workers=workers.map(w=>({...w,hasReturnedPlacement:returned.some(r=>r.worker_id===w.id)}));
-  const view=String(q.view||'all');const search=String(q.search||'').toLowerCase();
-  workers=workers.filter((w:any)=>(!search||[w.fullNameEn,w.fullNameAr,w.workerCode,w.passportNumber].some(v=>String(v||'').toLowerCase().includes(search)))&&(!q.status||w.status===q.status)&&(!q.occupation||w.occupationCode===q.occupation)&&(!q.company||w.placementCompany===q.company)&&(!q.employee||w.registeredById===q.employee));
-  const views:Record<string,(w:any)=>boolean>={all:w=>!w.archived,mine:w=>!w.archived&&w.registeredById===req.currentUser!.id,incomplete:w=>!w.archived&&(w.missingItems.length>0||w.documentWarning),approvals:w=>w.pendingApprovals>0,available:w=>!w.archived&&!!w.published&&!w.currentPlacementId,placed:w=>!!w.currentPlacementId,due:w=>!!w.currentPlacementId&&!w.lifecycle.stoppedAt&&!!w.lifecycle.countdownDeadline&&Date.parse(w.lifecycle.countdownDeadline)<=Date.now()+7*86400000,problems:w=>w.lifecycle.status==='problematic_contract',returned:w=>!!w.hasReturnedPlacement,archived:w=>!!w.archived};
+  const search=String(q.search||'').toLowerCase();
+  const filterCriteria = {
+    nationality: String(q.nationality || ''),
+    education: String(q.education || ''),
+    religion: String(q.religion || ''),
+    maritalStatus: String(q.maritalStatus || ''),
+    gender: String(q.gender || ''),
+    arabicLevel: String(q.arabicLevel || ''),
+    englishLevel: String(q.englishLevel || ''),
+    minExp: String(q.minExp || ''),
+    minAge: String(q.minAge || ''),
+    maxAge: String(q.maxAge || ''),
+    skill: String(q.skill || ''),
+  };
+  workers=workers.filter((w:any)=>(!search||[w.fullNameEn,w.fullNameAr,w.workerCode,w.passportNumber].some(v=>String(v||'').toLowerCase().includes(search)))&&(!q.status||w.status===q.status)&&(!q.occupation||w.occupationCode===q.occupation)&&(!q.company||w.placementCompany===q.company)&&(!q.employee||w.registeredById===q.employee)&&matchesWorkerDirectoryFilters(w,filterCriteria));
+  const views:Record<string,(w:any)=>boolean>={all:()=>true,mine:w=>w.registeredById===req.currentUser!.id,incomplete:w=>w.missingItems.length>0||w.documentWarning,approvals:w=>w.pendingApprovals>0,available:w=>!!w.published&&!w.currentPlacementId,placed:w=>!!w.currentPlacementId,due:w=>!!w.currentPlacementId&&!w.lifecycle.stoppedAt&&!!w.lifecycle.countdownDeadline&&Date.parse(w.lifecycle.countdownDeadline)<=Date.now()+7*86400000,problems:w=>w.lifecycle.status==='problematic_contract',returned:w=>!!w.hasReturnedPlacement};
   if(q.scope==='mine')workers=workers.filter(views.mine);
   if(q.documentWarning==='1')workers=workers.filter(w=>w.documentWarning);
   if(q.dateFrom||q.dateTo){const field=['createdAt','contactedAt','countdownDeadline','placedAt'].includes(String(q.dateField))?String(q.dateField):'createdAt';const from=q.dateFrom?Date.parse(String(q.dateFrom)):0;const to=q.dateTo?Date.parse(String(q.dateTo))+86400000:Infinity;if(Number.isNaN(from)||Number.isNaN(to))throw new LifecycleError('Invalid date range',400);workers=workers.filter(w=>{const value=w[field]||w.lifecycle[field];return value&&Date.parse(value)>=from&&Date.parse(value)<to;});}
-  const counts=Object.fromEntries(Object.entries(views).map(([k,predicate])=>[k,workers.filter(predicate).length]));workers=workers.filter(Object.hasOwn(views,view)?views[view]:views.all);
+  const activeWorkers = workers.filter(worker => !worker.archived);
+  const counts = {
+    ...Object.fromEntries(Object.entries(views).map(([key, predicate]) => [key, activeWorkers.filter(predicate).length])),
+    archived: workers.length - activeWorkers.length,
+  };
+  workers = view === 'archived'
+    ? workers.filter(worker => worker.archived)
+    : activeWorkers.filter(Object.hasOwn(views, view) ? views[view] : views.all);
   const stages=directoryLifecycleResults(workers,String(q.stage||''),'updated','desc');
   const stageTotal=stages.total,stageCounts=stages.counts;
   const tabResults=directoryTabResults(stages.workers.map(worker => ({
@@ -65,21 +90,30 @@ export function installWorkerOperations(app:Express){
   workers=tabResults.workers;
   const sort=String(q.sort||'updatedAt');const allowed=['updatedAt','createdAt','fullNameEn','contactedAt','countdownDeadline'];if(!allowed.includes(sort))throw new LifecycleError('Invalid sort',400);
   workers.sort((a:any,b:any)=>{const av=a[sort]||a.lifecycle[sort],bv=b[sort]||b.lifecycle[sort];if(!av)return bv?1:0;if(!bv)return -1;return String(av).localeCompare(String(bv))*(q.direction==='asc'?1:-1);});
-  const page=Math.max(1,Math.min(100000,Number.parseInt(String(q.page),10)||1));res.json({employees:rows.map(r=>({id:r.registered_by_id,name:r.registering_employee})).filter((r,i,a)=>a.findIndex(x=>x.id===r.id)===i),companies:rows.filter(r=>r.placement_company).map(r=>({id:r.placement_company,name:r.company_name})).filter((r,i,a)=>a.findIndex(x=>x.id===r.id)===i),workers:workers.slice((page-1)*25,page*25),total:workers.length,page,pageSize:25,counts,stageCounts,stageTotal,tabCounts:tabResults.tabCounts,requests:req.currentUser!.role==='ADMIN'?requests:requests.filter(r=>r.requested_by===req.currentUser!.id)});
+  const page=Math.max(1,Math.min(100000,Number.parseInt(String(q.page),10)||1));res.json({serverTime:new Date().toISOString(),employees:rows.map(r=>({id:r.registered_by_id,name:r.registering_employee})).filter((r,i,a)=>a.findIndex(x=>x.id===r.id)===i),companies:rows.filter(r=>r.placement_company).map(r=>({id:r.placement_company,name:r.company_name})).filter((r,i,a)=>a.findIndex(x=>x.id===r.id)===i),workers:workers.slice((page-1)*25,page*25),total:workers.length,page,pageSize:25,counts,stageCounts,stageTotal,tabCounts:tabResults.tabCounts,requests:req.currentUser!.role==='ADMIN'?requests:requests.filter(r=>r.requested_by===req.currentUser!.id)});
  }catch(e){fail(res,e);}});
  app.get('/api/worker-workspace/:id',requireAuth,staff,async(req,res)=>{try{
-  const id=String(req.params.id);await completeExpiredWorkerContracts(id);const state=await transaction(conn=>initializeWorker(conn,id));
+  const id=String(req.params.id);await transaction(conn=>initializeWorker(conn,id));await completeExpiredWorkerContracts(id);const state=await transaction(conn=>initializeWorker(conn,id));
   const [placements]=await pool.query<RowDataPacket[]>('SELECT p.*,c.name_en AS companyName FROM worker_placements p LEFT JOIN companies c ON c.id=p.company_id WHERE p.worker_id=? ORDER BY p.placed_at DESC',[id]);
   const [approvals]=await pool.query<RowDataPacket[]>('SELECT a.*,u.full_name AS requestedByName FROM worker_approvals a LEFT JOIN users u ON u.id=a.requested_by WHERE worker_id=? ORDER BY requested_at DESC',[id]);
   const [history]=await pool.query<RowDataPacket[]>('SELECT e.*,u.full_name AS actorName FROM worker_operation_events e LEFT JOIN users u ON u.id=e.actor_id WHERE worker_id=? ORDER BY occurred_at DESC,id',[id]);
-  const [documents]=await pool.query<RowDataPacket[]>('SELECT d.*,u.full_name AS uploaded_by_name FROM worker_documents d LEFT JOIN users u ON u.id=d.uploaded_by_id WHERE d.worker_id=?',[id]);
+  const [documents]=await pool.query<RowDataPacket[]>('SELECT d.*,u.full_name AS uploaded_by_name FROM worker_documents d LEFT JOIN users u ON u.id=d.uploaded_by_id WHERE d.worker_id=? ORDER BY d.created_at DESC,d.id DESC',[id]);
   const [documentVersions]=await pool.query<RowDataPacket[]>('SELECT * FROM worker_document_versions WHERE worker_id=? ORDER BY removed_at DESC',[id]);
-  const [cashFlow]=await pool.query<RowDataPacket[]>('SELECT f.*,u.full_name AS createdByName,c.name_en AS companyName FROM cash_flow_entries f LEFT JOIN users u ON u.id=f.created_by_id LEFT JOIN companies c ON c.id=f.company_id WHERE worker_id=? ORDER BY created_at DESC',[id]);
+  const [cashFlow]=await pool.query<RowDataPacket[]>('SELECT f.*,u.full_name AS createdByName,c.name_en AS companyName FROM cash_flow_entries f LEFT JOIN users u ON u.id=f.created_by_id LEFT JOIN companies c ON c.id=f.company_id WHERE f.worker_id=? AND f.deleted_at IS NULL ORDER BY f.created_at DESC',[id]);
   const [audits]=await pool.query<RowDataPacket[]>("SELECT a.id,a.actor_id,a.action,a.metadata AS details,a.created_at AS occurred_at,u.full_name AS actorName FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id WHERE a.entity_id=? OR JSON_UNQUOTE(JSON_EXTRACT(a.metadata,'$.workerId'))=? ORDER BY a.created_at DESC",[id,id]);
-  const w=workerProfile(state.worker);res.json({worker:w,operations:state.operations,missingItems:workerCoreMissing(w),placements:placements.map(p=>({...p,state:decode(p.state),profile:decode(p.profile)})),approvals,history:[...history,...audits].map(h=>({...h,details:decode(h.details)})).sort((a:any,b:any)=>new Date(b.occurred_at).getTime()-new Date(a.occurred_at).getTime()),documents:documents.map(workerProfile),documentVersions:documentVersions.map(v=>({...v,document:decode(v.document)})),cashFlow});
+  const w=workerProfile(state.worker);res.json({serverTime:new Date().toISOString(),worker:w,operations:state.operations,missingItems:workerCoreMissing(w),placements:placements.map(p=>({...p,state:decode(p.state),profile:decode(p.profile)})),approvals,history:[...history,...audits].map(h=>({...h,details:decode(h.details)})).sort((a:any,b:any)=>new Date(b.occurred_at).getTime()-new Date(a.occurred_at).getTime()),documents:documents.map(workerProfile),documentVersions:documentVersions.map(v=>({...v,document:decode(v.document)})),cashFlow});
  }catch(e){fail(res,e);}});
- const statusInput=z.object({action:z.enum(WORKER_STATUS_ACTIONS),requestId:z.string().uuid(),expectedVersion:z.number().int().min(0),companyId:z.string().trim().min(1).max(64).optional(),contactedAt:z.string().datetime({offset:true}).optional(),countdownDeadline:z.string().datetime({offset:true}).optional(),notes:z.string().trim().max(10000).optional()});
- app.post('/api/worker-workspace/:id/status',requireAuth,staff,async(req:AuthRequest,res)=>{const parsed=statusInput.safeParse(req.body);if(!parsed.success){res.status(400).json({error:'Check the status action, dates, and comment.'});return;}try{res.json(await changeWorkerStatus(String(req.params.id),req.currentUser!.id,parsed.data));}catch(error){fail(res,error);}});
+ app.delete('/api/worker-workspace/:id', requireAuth, requireRole('ADMIN'), async (req: AuthRequest, res) => {
+  try {
+   await archiveWorker(String(req.params.id), req.currentUser!.id);
+   res.status(204).end();
+  } catch (error) {
+   fail(res, error);
+  }
+ });
+ const statusInput=z.strictObject({action:z.enum(WORKER_STATUS_ACTIONS),requestId:z.string().uuid(),expectedVersion:z.number().int().min(0),companyId:z.string().trim().min(1).max(64).optional(),flightDate:z.iso.date().optional(),notes:z.string().trim().max(10000).optional()})
+  .refine(input => (input.action === 'flight') === !!input.flightDate && (!input.companyId || input.action === 'contact'));
+ app.post('/api/worker-workspace/:id/status',requireAuth,staff,async(req:AuthRequest,res)=>{const parsed=statusInput.safeParse(req.body);if(!parsed.success){res.status(400).json({error:'Check the status action, hiring company, flight date, and comment.'});return;}try{res.json(await changeWorkerStatus(String(req.params.id),req.currentUser!.id,parsed.data));}catch(error){fail(res,error);}});
  // Old approvals are retained as history; all new work uses the Status tab directly.
  app.post('/api/worker-workspace/:id/requests',requireAuth,staff,(_req,res)=>{res.status(410).json({error:'Use the worker Status tab. Approval requests are no longer needed.'});});
  app.post('/api/worker-approvals/:id/decision',requireAuth,requireRole('ADMIN'),(_req,res)=>{res.status(410).json({error:'Use the worker Status tab. Approval requests are no longer needed.'});});
@@ -92,7 +126,7 @@ export function installWorkerOperations(app:Express){
    await conn.query('UPDATE worker_operations SET version=version+1,updated_at=UTC_TIMESTAMP(3) WHERE worker_id=?',[id]);await event(conn,id,req.currentUser!.id,'WORKER_CHANGE_STARTED',{method:req.method,path:suffix,reason:req.body?.reason||null,before:workerProfile(worker)});});next();
  }catch(e){fail(res,e);}});
  app.get('/api/workers/:id/lifecycle',requireAuth,staff,async(req,res)=>{try{
-  const id=String(req.params.id);await completeExpiredWorkerContracts(id);const {operations}=await transaction(conn=>initializeWorker(conn,id));
+  const id=String(req.params.id);await transaction(conn=>initializeWorker(conn,id));await completeExpiredWorkerContracts(id);const {operations}=await transaction(conn=>initializeWorker(conn,id));
   const [placements]=await pool.query<RowDataPacket[]>('SELECT p.*,c.name_en AS companyName FROM worker_placements p LEFT JOIN companies c ON c.id=p.company_id WHERE p.id=?',[operations.current_placement_id]);const placement=placements[0];
   const [rows]=await pool.query<RowDataPacket[]>('SELECT e.*,u.full_name AS actorName FROM worker_operation_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.worker_id=? AND e.placement_id=? ORDER BY occurred_at,id',[id,operations.current_placement_id]);
   const history=rows.map(row=>({id:row.id,action:row.action,occurred_at:row.occurred_at,actorName:row.actorName,details:decode(row.details)}));

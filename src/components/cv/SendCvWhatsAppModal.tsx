@@ -65,8 +65,15 @@ export function SendCvWhatsAppModal({
   const { t } = useCompanyLocale();
   const [cvLayout, setCvLayout] = useCvLayout();
   const { user, company: authCompany, template: authTemplate } = useAuth();
-  const effectiveCompany = companyOverride ?? authCompany;
-  const effectiveTemplate = templateOverride ?? authTemplate;
+  const isStaff = user?.role === 'ADMIN' || user?.role === 'EMPLOYEE';
+  const [staffCompanies, setStaffCompanies] = useState<Company[]>([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
+  const selectedStaffCompany = useMemo(
+    () => staffCompanies.find((c) => c.id === selectedCompanyId) ?? null,
+    [staffCompanies, selectedCompanyId]
+  );
+  const effectiveCompany = companyOverride ?? (isStaff ? selectedStaffCompany : authCompany);
+  const effectiveTemplate = templateOverride ?? (isStaff ? (selectedStaffCompany?.template ?? null) : authTemplate);
 
   const [customers, setCustomers] = useState<AgentCustomerItem[]>([]);
   const [gatewayConfigured, setGatewayConfigured] = useState<boolean>(true);
@@ -84,7 +91,7 @@ export function SendCvWhatsAppModal({
   const [customerSearch, setCustomerSearch] = useState('');
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [addedCustomer, setAddedCustomer] = useState<AgentCustomerItem | null>(null);
-  const [language] = useState<CvLang>('EN');
+  const [language, setLanguage] = useState<CvLang>('EN');
   const [format, setFormat] = useState<'PDF' | 'PNG'>('PDF');
   const [caption, setCaption] = useState('');
   const [copiedCaption, setCopiedCaption] = useState(false);
@@ -160,6 +167,19 @@ export function SendCvWhatsAppModal({
         if (active) setError(err instanceof Error ? err.message : 'Failed to load householder contacts');
       })
       .finally(() => { if (active) setLoadingCustomers(false); });
+
+    if (isStaff && !companyOverride) {
+      apiFetch<Company[]>('/api/admin/companies')
+        .then((list) => {
+          if (!active) return;
+          setStaffCompanies(list);
+          setSelectedCompanyId((prev) => {
+            if (prev && list.some((c) => c.id === prev)) return prev;
+            return (list.find((c) => c.isActive) ?? list[0])?.id ?? '';
+          });
+        })
+        .catch(() => {});
+    }
 
     if (worker) {
       seedWorkerDetail(worker);
@@ -541,9 +561,46 @@ export function SendCvWhatsAppModal({
               </div>
             )}
 
-            {/* Bilingual document file format controls */}
-            <div className="grid grid-cols-1 gap-4">
-<div>
+            {/* Company header selector (for staff without fixed override) + Bilingual format controls */}
+            {isStaff && !companyOverride && staffCompanies.length > 0 && (
+              <div>
+                <label htmlFor="wa-company-header" className="block text-xs font-semibold text-slate-700">
+                  Company CV Header
+                </label>
+                <select
+                  id="wa-company-header"
+                  value={selectedCompanyId}
+                  onChange={(e) => setSelectedCompanyId(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  {staffCompanies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <span className="block text-xs font-semibold text-slate-700">{t("CV Language")}</span>
+                <div role="group" aria-label="WhatsApp CV Language" className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+                  {(['EN', 'AR'] as const).map((lang) => (
+                    <button
+                      key={lang}
+                      type="button"
+                      onClick={() => setLanguage(lang)}
+                      className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        language === lang ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {lang === 'EN' ? 'English' : 'العربية'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
                 <span className="block text-xs font-semibold text-slate-700">{t("Attachment Format")}</span>
                 <div
                   role="group"

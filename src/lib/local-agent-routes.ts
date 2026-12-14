@@ -9,6 +9,7 @@ import { db } from '../db/index.ts';
 import { localAgents } from '../db/schema.ts';
 import { resolvePrivateFilePath, saveOptimizedPhoto } from './image-storage.ts';
 import { requireAuth, requireRole } from './server-auth.ts';
+import { buildXlsxWorkbook } from './xlsx-export.ts';
 
 const PORTRAIT_BUCKET = 'local-agent-portraits';
 const PORTRAITS = '/api/files/' + PORTRAIT_BUCKET;
@@ -46,12 +47,25 @@ const listQuery = z.object({
   search: z.string().trim().max(150).default(''),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 });
+const exportQuery = z.object({
+  search: z.string().trim().max(150).default(''),
+});
 const listFields = {
   id: localAgents.id,
   fullName: localAgents.fullName,
   phoneNumber: localAgents.phoneNumber,
+  address: localAgents.address,
+  nidNumber: localAgents.nidNumber,
   portraitPath: localAgents.portraitPath,
 };
+
+function buildAgentSearchMatch(search: string) {
+  return search ? or(
+    sql<boolean>`LOCATE(${search}, ${localAgents.fullName}) > 0`,
+    sql<boolean>`LOCATE(${search}, ${localAgents.phoneNumber}) > 0`,
+    sql<boolean>`LOCATE(${search}, ${localAgents.nidNumber}) > 0`,
+  ) : undefined;
+}
 
 async function removePortrait(portrait: string | null | undefined) {
   if (!portrait?.startsWith(PORTRAITS + '/')) return;
@@ -75,10 +89,7 @@ export function installLocalAgentRoutes(app: Express, database = db) {
     }
 
     const { search, page } = parsed.data;
-    const match = search ? or(
-      sql<boolean>`LOCATE(${search}, ${localAgents.fullName}) > 0`,
-      sql<boolean>`LOCATE(${search}, ${localAgents.phoneNumber}) > 0`,
-    ) : undefined;
+    const match = buildAgentSearchMatch(search);
     try {
       const [agents, [total]] = await Promise.all([
         database.select(listFields).from(localAgents).where(match)
@@ -89,6 +100,53 @@ export function installLocalAgentRoutes(app: Express, database = db) {
       res.json({ agents, total: total.count, pageSize: PAGE_SIZE });
     } catch {
       res.status(500).json({ error: 'Could not load the agent list.' });
+    }
+  });
+
+  app.get(AGENTS + '/export', requireRole('ADMIN'), async (req, res) => {
+    const parsed = exportQuery.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Check the search query.' });
+      return;
+    }
+
+    const match = buildAgentSearchMatch(parsed.data.search);
+    try {
+      const agents = await database.select({
+        fullName: localAgents.fullName,
+        phoneNumber: localAgents.phoneNumber,
+        nidNumber: localAgents.nidNumber,
+        address: localAgents.address,
+      })
+        .from(localAgents)
+        .where(match)
+        .orderBy(asc(localAgents.fullName), asc(localAgents.id));
+
+      const buffer = buildXlsxWorkbook({
+        sheetName: 'Agents',
+        columns: [
+          { header: '#', width: 8 },
+          { header: 'Full Name', width: 28 },
+          { header: 'Phone Number', width: 20 },
+          { header: 'NID Number', width: 24 },
+          { header: 'Address', width: 46 },
+        ],
+        rows: agents.map((agent, index) => [
+          index + 1,
+          agent.fullName,
+          agent.phoneNumber,
+          agent.nidNumber ?? '',
+          agent.address ?? '',
+        ]),
+      });
+
+      const dateTag = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="agent-list-${dateTag}.xlsx"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buffer);
+    } catch {
+      res.status(500).json({ error: 'Could not export the agent list.' });
     }
   });
 
@@ -181,6 +239,27 @@ export function installLocalAgentRoutes(app: Express, database = db) {
 
   app.post(AGENTS, readUpload, saveAgent);
   app.put(AGENTS + '/:id', readUpload, saveAgent);
+
+  app.delete(AGENTS + '/:id', requireRole('ADMIN'), async (req, res) => {
+    const id = agentId.safeParse(req.params.id);
+    if (!id.success) {
+      res.status(404).json({ error: 'Agent not found.' });
+      return;
+    }
+    try {
+      const portrait = await database.transaction(async (tx) => {
+        const [agent] = await tx.select({ portraitPath: localAgents.portraitPath }).from(localAgents)
+          .where(eq(localAgents.id, id.data)).for('update');
+        if (!agent) return null;
+        await tx.delete(localAgents).where(eq(localAgents.id, id.data));
+        return agent.portraitPath;
+      });
+      await removePortrait(portrait);
+      res.status(204).end();
+    } catch {
+      res.status(500).json({ error: 'Could not delete the agent. Try again.' });
+    }
+  });
 
   app.get(PORTRAITS + '/:filename', async (req, res, next) => {
     const filename = req.params.filename;

@@ -4,9 +4,11 @@ import { completeContractIfDue, planLifecycleTransition } from './contract-lifec
 import { emptyLifecycle } from './worker-directory-lifecycle';
 import { workerProblemRecords } from './worker-status-history';
 const start = new Date('2026-01-01T00:00:00Z');
-const contracted = planLifecycleTransition(emptyLifecycle(), 'contact', '', 90, start);
+const contacted = planLifecycleTransition(emptyLifecycle(), 'contact', '', 90, start);
+const contracted = planLifecycleTransition(contacted, 'flight', '', 90, start, '2026-01-01');
 test('90 days completes at the exact deadline and completion is idempotent', () => {
   const deadline = new Date(contracted.countdownDeadline!);
+  assert.equal(completeContractIfDue(contacted, deadline), contacted);
   assert.equal(completeContractIfDue(contracted, new Date(deadline.getTime() - 1)), contracted);
   const successful = completeContractIfDue(contracted, deadline);
   assert.equal(successful.status, 'successful_contract');
@@ -25,7 +27,7 @@ test('an unresolved problem blocks success, resolution preserves dates and compl
   assert.equal(successful.contactedAt, contracted.contactedAt);
 });
 test('custom deadlines are respected and returned contracts do not become successful', () => {
-  const custom = planLifecycleTransition(emptyLifecycle(), 'contact', '', 90, start, { countdownDeadline: '2026-01-10T00:00:00Z' });
+  const custom = planLifecycleTransition(contacted, 'flight', '', 95, start, '2025-10-01');
   assert.equal(completeContractIfDue(custom, new Date('2026-01-10')).status, 'successful_contract');
   const problem = planLifecycleTransition(custom, 'report_problem', 'Issue', 90, start);
   const returned = planLifecycleTransition(problem, 'unsolved', 'Returned', 90, start);

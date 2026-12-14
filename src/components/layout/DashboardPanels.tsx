@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, PieChart, Zap, type LucideIcon } from 'lucide-react';
 import type { WorkerStatus } from '../../lib/validation';
 
-export function DashboardMetric({ label, value, icon: Icon, tone, to }: {
+export function DashboardMetric({ label, value, icon: Icon, tone, to, note }: {
   label: string;
   value: number | string;
   icon: LucideIcon;
-  tone: 'blue' | 'green' | 'amber' | 'violet' | 'cyan' | 'indigo';
+  tone: 'blue' | 'green' | 'amber' | 'violet' | 'cyan' | 'indigo' | 'red';
   to?: string;
+  note?: ReactNode;
 }) {
   const className = 'portal-metric portal-metric-' + tone;
   const content = (
@@ -17,6 +18,7 @@ export function DashboardMetric({ label, value, icon: Icon, tone, to }: {
       <Icon className="portal-metric-watermark" aria-hidden="true" />
       <strong className="portal-metric-number">{value.toLocaleString()}</strong>
       <span className="portal-metric-label">{label}</span>
+      {note && <span className="portal-metric-note">{note}</span>}
       {to && <ArrowRight className="portal-metric-arrow" size={15} aria-hidden="true" />}
     </>
   );

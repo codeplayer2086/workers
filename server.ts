@@ -1,13 +1,15 @@
 import 'dotenv/config';
-import { startWorkerContractClock } from './src/lib/worker-status-service.ts';
+import { completeExpiredWorkerContracts, startWorkerContractClock } from './src/lib/worker-status-service.ts';
 import { installWorkerOperations } from './src/lib/worker-operations-routes.ts';
+import { event as recordWorkerEvent, initializeWorker, transaction as workerTransaction } from './src/lib/worker-operations-service.ts';
 import { directoryLifecycleResults, emptyLifecycle } from './src/lib/worker-directory-lifecycle.ts';
-import { LIFECYCLE_STATUSES } from './src/lib/contract-lifecycle.ts';
+import { LifecycleError, LIFECYCLE_STATUSES } from './src/lib/contract-lifecycle.ts';
 import { installLifecycleRoutes } from './src/lib/lifecycle-routes.ts';
 import { installCashFlowRoutes } from './src/lib/cash-flow-routes.ts';
 import { installLocalAgentRoutes } from './src/lib/local-agent-routes.ts';
 import { installCompanyHeader } from './src/lib/company-header.ts';
 import { installWorkerVideo } from './src/lib/worker-video.ts';
+import { isStaffRole, resolveWhatsappCustomerAgentIds } from './src/lib/whatsapp-scope.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -17,9 +19,10 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import multer from 'multer';
+import type { RowDataPacket } from 'mysql2/promise';
 import sharp from 'sharp';
 import { and, count, desc, eq, gte, inArray, like, lte, ne, or, sql } from 'drizzle-orm';
-import { db } from './src/db/index.ts';
+import { db, pool } from './src/db/index.ts';
 import {
   agentCustomers,
   auditLogs,
@@ -30,6 +33,7 @@ import {
   users,
   workerDocuments,
   workerLifecycle,
+  workerOperations,
   workers,
 } from './src/db/schema.ts';
 import { ensureDatabaseSeeded } from './src/db/seed.ts';
@@ -104,6 +108,10 @@ import {
 } from './src/lib/security-utils.ts';
 
 const PORT = Number(process.env.PORT || 3000);
+const activeWorkerFilter = sql`NOT EXISTS (
+  SELECT 1 FROM ${workerOperations}
+  WHERE ${workerOperations.workerId} = ${workers.id} AND ${workerOperations.archived} = TRUE
+)`;
 const DUMMY_PASSWORD_HASH = hashPassword(crypto.randomBytes(24).toString('hex'));
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -114,6 +122,15 @@ const workerRegistrationUpload = upload.fields([
   { name: 'facePhoto', maxCount: 1 },
   { name: 'fullBodyPhoto', maxCount: 1 },
 ]);
+
+function isSupportedDocument(file: Express.Multer.File): boolean {
+  const bytes = file.buffer;
+  const signature = bytes.subarray(0, 4).toString();
+  return (signature === '%PDF' && /\.pdf$/i.test(file.originalname))
+    || (bytes.subarray(0, 3).toString('hex') === 'ffd8ff' && /\.jpe?g$/i.test(file.originalname))
+    || (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' && /\.png$/i.test(file.originalname))
+    || (signature === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP' && /\.webp$/i.test(file.originalname));
+}
 
 async function writeAudit(
   actorId: string | null,
@@ -698,6 +715,7 @@ function createApp() {
             count: count(),
           })
           .from(workers)
+          .where(activeWorkerFilter)
           .groupBy(workers.occupationCode, workers.status),
 
         db
@@ -706,7 +724,7 @@ function createApp() {
             count: count(),
           })
           .from(workers)
-          .where(eq(workers.status, 'CONTRACTED'))
+          .where(and(activeWorkerFilter, eq(workers.status, 'CONTRACTED')))
           .groupBy(workers.contractedCompanyId),
 
         db
@@ -722,7 +740,7 @@ function createApp() {
             contractedCompanyId: workers.contractedCompanyId,
           })
           .from(workers)
-          .where(ne(workers.status, 'CONTRACTED')),
+          .where(and(activeWorkerFilter, ne(workers.status, 'CONTRACTED'))),
 
         db
           .select({
@@ -1901,7 +1919,7 @@ function createApp() {
               updatedAt: workers.updatedAt,
             })
             .from(workers)
-            .where(scopeWhere)
+            .where(and(activeWorkerFilter, scopeWhere))
             .orderBy(desc(workers.updatedAt)),
 
           db
@@ -1915,7 +1933,7 @@ function createApp() {
           db
             .select({ count: count() })
             .from(workers)
-            .where(eq(workers.status, 'DRAFT')),
+            .where(and(activeWorkerFilter, eq(workers.status, 'DRAFT'))),
 
           db
             .select({
@@ -2069,6 +2087,7 @@ function createApp() {
               updatedAt: workers.updatedAt,
             })
             .from(workers)
+            .where(activeWorkerFilter)
             .orderBy(desc(workers.updatedAt)),
         ]);
 
@@ -2218,7 +2237,8 @@ function createApp() {
       if ((stage && !LIFECYCLE_STATUSES.includes(stage as any)) || !['updated', 'contact', 'deadline'].includes(sort) || !['asc', 'desc'].includes(direction)) {
         res.status(400).json({ error: 'Invalid worker lifecycle filters or sorting.' }); return;
       }
-      const conditions = [];
+      await completeExpiredWorkerContracts();
+      const conditions = [activeWorkerFilter];
       if (scope === 'mine') {
         conditions.push(eq(workers.registeredById, req.currentUser!.id));
       }
@@ -2237,7 +2257,7 @@ function createApp() {
             like(workers.workerCode, pattern),
             like(workers.passportNumber, pattern),
             like(workers.nationality, pattern)
-          )
+          )!
         );
       }
 
@@ -2271,7 +2291,7 @@ function createApp() {
           .from(workers)
           .leftJoin(workerLifecycle, eq(workerLifecycle.workerId, workers.id))
           .leftJoin(companies, eq(workers.contractedCompanyId, companies.id))
-          .where(conditions.length > 0 ? and(...conditions) : undefined)
+          .where(and(...conditions))
           .orderBy(desc(workers.updatedAt)),
 
         db
@@ -2685,6 +2705,67 @@ function createApp() {
     }
   );
 
+  app.put('/api/worker-workspace/:id/passport-scan', requireAuth, requireRole('ADMIN', 'EMPLOYEE'), upload.single('file'),
+    async (req: AuthRequest, res) => {
+      const file = req.file;
+      if (!file || !isSupportedDocument(file)) {
+        res.status(400).json({ error: 'Upload a PDF, PNG, JPEG, or WebP passport scan (maximum 12 MB).' });
+        return;
+      }
+      const workerId = String(req.params.id);
+      const actorId = req.currentUser!.id;
+      let savedPath: string | undefined;
+      try {
+        await workerTransaction(async conn => {
+          const { operations } = await initializeWorker(conn, workerId);
+          if (operations.archived) throw new LifecycleError('Archived workers are read-only.');
+          const saved = savePrivateDocumentFile(file.buffer, file.originalname);
+          savedPath = saved.filePath;
+          const [previous] = await conn.query<RowDataPacket[]>(
+            "SELECT * FROM worker_documents WHERE worker_id=? AND doc_type='PASSPORT_SCAN' FOR UPDATE", [workerId],
+          );
+          for (const document of previous) {
+            await conn.query('INSERT INTO worker_document_versions VALUES (?,?,?,?,UTC_TIMESTAMP(3))',
+              [crypto.randomUUID(), workerId, JSON.stringify(document), actorId]);
+          }
+          if (previous.length) {
+            await conn.query("DELETE FROM worker_documents WHERE worker_id=? AND doc_type='PASSPORT_SCAN'", [workerId]);
+          }
+          const documentId = crypto.randomUUID();
+          await conn.query(
+            "INSERT INTO worker_documents (id,worker_id,doc_type,file_name,file_path,uploaded_by_id) VALUES (?,?,'PASSPORT_SCAN',?,?,?)",
+            [documentId, workerId, saved.safeOriginalName, saved.filePath, actorId],
+          );
+          await conn.query('UPDATE worker_operations SET version=version+1,updated_at=UTC_TIMESTAMP(3) WHERE worker_id=?', [workerId]);
+          await recordWorkerEvent(conn, workerId, actorId, 'PASSPORT_SCAN_SAVED', { documentId });
+        });
+        res.status(204).end();
+      } catch (error) {
+        if (savedPath) {
+          // Keep files referenced by a commit whose acknowledgement was lost.
+          try {
+            const [[reference]] = await pool.query<RowDataPacket[]>(`
+              SELECT EXISTS (SELECT 1 FROM worker_documents WHERE file_path=?) OR EXISTS
+                (SELECT 1 FROM worker_document_versions WHERE worker_id=?
+                  AND JSON_UNQUOTE(JSON_EXTRACT(document,'$.file_path'))=?) AS in_use`,
+              [savedPath, workerId, savedPath],
+            );
+            const storedFile = resolvePrivateFilePath('docs', path.basename(savedPath));
+            if (!reference.in_use && storedFile) await fs.promises.rm(storedFile, { force: true });
+          } catch (cleanupError) {
+            console.error('Failed to check passport scan storage after upload failure:', cleanupError);
+          }
+        }
+        if (error instanceof LifecycleError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Passport scan upload error:', error);
+        res.status(500).json({ error: 'Failed to save the passport scan.' });
+      }
+    },
+  );
+
   app.post(
     '/api/workers/:id/documents',
     requireAuth,
@@ -2701,9 +2782,7 @@ function createApp() {
         const expiryDateStr = req.body?.expiryDate ? String(req.body.expiryDate) : null;
         if (!['PASSPORT_SCAN','GAMCA_MEDICAL','POLICE_CLEARANCE','NID','BMET_CARD','OTHER'].includes(docType)) { res.status(400).json({error:'Select a supported document type.'});return; }
         if (expiryDateStr && !Number.isFinite(Date.parse(expiryDateStr))) { res.status(400).json({error:'Enter a valid document expiry date.'});return; }
-        const bytes=req.file.buffer;
-        const recognized=bytes.subarray(0,4).toString()==='%PDF'||bytes.subarray(0,3).toString('hex')==='ffd8ff'||bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'||(bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP');
-        if(!recognized || !/\.(pdf|png|jpe?g|webp)$/i.test(req.file.originalname)){res.status(400).json({error:'Upload a PDF, PNG, JPEG, or WebP document (maximum 12 MB).'});return;}
+        if(!isSupportedDocument(req.file)){res.status(400).json({error:'Upload a PDF, PNG, JPEG, or WebP document (maximum 12 MB).'});return;}
 
 
         const saved = savePrivateDocumentFile(req.file.buffer, req.file.originalname);
@@ -2969,7 +3048,7 @@ function createApp() {
         const minExp = req.query.minExp ? Number(req.query.minExp) : null;
 
         // Strict isolation: PUBLISHED only + push filters to SQL
-        const conditions: ReturnType<typeof eq>[] = [];
+        const conditions: ReturnType<typeof eq>[] = [activeWorkerFilter];
         if (occupation) conditions.push(eq(workers.occupationCode, occupation));
         if (nationality) conditions.push(like(workers.nationality, '%' + nationality + '%'));
         if (education) conditions.push(eq(workers.educationCode, education));
@@ -3213,23 +3292,32 @@ function createApp() {
     }
   );
 
-  // ── PRIVATE COMPANY CUSTOMER DIRECTORY & CENTRAL WHATSAPP CV SHARING ──────────
-  app.get('/api/whatsapp/status', requireAuth, requireRole('COMPANY'), (_req, res) => {
+  // ── PRIVATE COMPANY & SHARED STAFF CUSTOMER DIRECTORY + WHATSAPP CV SHARING ─
+  const getWhatsappScopeAgentIds = (user: AuthenticatedUser) =>
+    resolveWhatsappCustomerAgentIds(user, async () => {
+      const rows = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(inArray(users.role, ['ADMIN', 'EMPLOYEE']));
+      return rows.map((r) => r.id);
+    });
+
+  app.get('/api/whatsapp/status', requireAuth, requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'), (_req, res) => {
     res.json(getCentralGatewayStatus());
   });
 
   app.get(
     '/api/whatsapp/customers',
     requireAuth,
-    requireRole('COMPANY'),
+    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
-        const agentId = req.currentUser!.id;
+        const allowedAgentIds = await getWhatsappScopeAgentIds(req.currentUser!);
         const [customers, logs] = await Promise.all([
           db
             .select()
             .from(agentCustomers)
-            .where(eq(agentCustomers.agentId, agentId))
+            .where(inArray(agentCustomers.agentId, allowedAgentIds))
             .orderBy(desc(agentCustomers.updatedAt)),
 
           db
@@ -3250,7 +3338,7 @@ function createApp() {
             })
             .from(cvShareLogs)
             .innerJoin(workers, eq(cvShareLogs.workerId, workers.id))
-            .where(eq(cvShareLogs.agentId, agentId))
+            .where(inArray(cvShareLogs.agentId, allowedAgentIds))
             .orderBy(desc(cvShareLogs.sentAt)),
         ]);
 
@@ -3278,10 +3366,11 @@ function createApp() {
   app.post(
     '/api/whatsapp/customers',
     requireAuth,
-    requireRole('COMPANY'),
+    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
+        const allowedAgentIds = await getWhatsappScopeAgentIds(req.currentUser!);
         const parsed = createAgentCustomerSchema.safeParse(req.body);
         if (!parsed.success) {
           res.status(400).json({
@@ -3308,7 +3397,7 @@ function createApp() {
           .from(agentCustomers)
           .where(
             and(
-              eq(agentCustomers.agentId, agentId),
+              inArray(agentCustomers.agentId, allowedAgentIds),
               eq(agentCustomers.phoneNumber, normalizedPhone)
             )
           )
@@ -3316,7 +3405,9 @@ function createApp() {
 
         if (existing.length > 0) {
           res.status(409).json({
-            error: `Phone number +${normalizedPhone} is already saved in your customer directory`,
+            error: `Phone number +${normalizedPhone} is already saved in ${
+              isStaffRole(req.currentUser!.role) ? 'the staff' : 'your'
+            } customer directory`,
           });
           return;
         }
@@ -3386,20 +3477,21 @@ function createApp() {
   app.post(
     '/api/whatsapp/customers/:id/verify',
     requireAuth,
-    requireRole('COMPANY'),
+    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
+        const allowedAgentIds = await getWhatsappScopeAgentIds(req.currentUser!);
         const id = String(req.params.id);
 
         const [customer] = await db
           .select()
           .from(agentCustomers)
-          .where(and(eq(agentCustomers.id, id), eq(agentCustomers.agentId, agentId)))
+          .where(and(eq(agentCustomers.id, id), inArray(agentCustomers.agentId, allowedAgentIds)))
           .limit(1);
 
         if (!customer) {
-          res.status(404).json({ error: 'Customer not found in your private directory' });
+          res.status(404).json({ error: 'Customer not found in your directory' });
           return;
         }
 
@@ -3432,7 +3524,7 @@ function createApp() {
             whatsappJid: nextJid,
             updatedAt: new Date(),
           })
-          .where(and(eq(agentCustomers.id, id), eq(agentCustomers.agentId, agentId)));
+          .where(eq(agentCustomers.id, id));
 
         const [updated] = await db
           .select()
@@ -3455,16 +3547,17 @@ function createApp() {
   app.delete(
     '/api/whatsapp/customers/:id',
     requireAuth,
-    requireRole('COMPANY'),
+    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
+        const allowedAgentIds = await getWhatsappScopeAgentIds(req.currentUser!);
         const id = String(req.params.id);
 
         const [existing] = await db
           .select({ id: agentCustomers.id })
           .from(agentCustomers)
-          .where(and(eq(agentCustomers.id, id), eq(agentCustomers.agentId, agentId)))
+          .where(and(eq(agentCustomers.id, id), inArray(agentCustomers.agentId, allowedAgentIds)))
           .limit(1);
 
         if (!existing) {
@@ -3474,7 +3567,7 @@ function createApp() {
 
         await db
           .delete(agentCustomers)
-          .where(and(eq(agentCustomers.id, id), eq(agentCustomers.agentId, agentId)));
+          .where(eq(agentCustomers.id, id));
 
         queueAudit(agentId, 'COMPANY_CUSTOMER_DELETED', 'AgentCustomer', id);
         res.json({ ok: true });
@@ -3488,10 +3581,11 @@ function createApp() {
   app.post(
     '/api/whatsapp/send-cv',
     requireAuth,
-    requireRole('COMPANY'),
+    requireRole('COMPANY', 'ADMIN', 'EMPLOYEE'),
     async (req: AuthRequest, res) => {
       try {
         const agentId = req.currentUser!.id;
+        const allowedAgentIds = await getWhatsappScopeAgentIds(req.currentUser!);
         const gateway = getCentralGatewayStatus();
         if (!gateway.configured) {
           res.status(503).json({
@@ -3511,6 +3605,9 @@ function createApp() {
 
         const data = parsed.data;
         const uniqueCustomerIds = Array.from(new Set(data.customerIds));
+        const targetCompanyId = isStaffRole(req.currentUser!.role)
+          ? data.companyId || null
+          : req.currentUser!.companyId;
 
         const [workerRows, recipients, compRows] = await Promise.all([
           db
@@ -3530,18 +3627,20 @@ function createApp() {
             .from(agentCustomers)
             .where(
               and(
-                eq(agentCustomers.agentId, agentId),
+                inArray(agentCustomers.agentId, allowedAgentIds),
                 inArray(agentCustomers.id, uniqueCustomerIds)
               )
             ),
 
-          req.currentUser!.companyId
+          targetCompanyId
             ? db
                 .select({ nameEn: companies.nameEn })
                 .from(companies)
-                .where(eq(companies.id, req.currentUser!.companyId))
+                .where(eq(companies.id, targetCompanyId))
                 .limit(1)
-            : Promise.resolve([]),
+            : isStaffRole(req.currentUser!.role)
+              ? db.select({ nameEn: companies.nameEn }).from(companies).where(eq(companies.isActive, true)).limit(1)
+              : Promise.resolve([]),
         ]);
 
         const worker = workerRows[0];
@@ -3552,7 +3651,7 @@ function createApp() {
 
         if (recipients.length !== uniqueCustomerIds.length) {
           res.status(403).json({
-            error: 'One or more selected recipients do not belong to your private customer directory',
+            error: 'One or more selected recipients do not belong to your customer directory',
           });
           return;
         }

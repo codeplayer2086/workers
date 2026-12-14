@@ -21,7 +21,7 @@ export async function transitionLifecycle(pool: Pool, workerId: string, actor: {
     const [settings] = await conn.query<RowDataPacket[]>('SELECT duration_days FROM contract_settings WHERE id=1');
     const [times] = await conn.query<RowDataPacket[]>('SELECT UTC_TIMESTAMP(3) AS now');
     const now = new Date(times[0].now);
-    const next = planLifecycleTransition(state, input.action, input.notes || '', settings[0].duration_days, now, input);
+    const next = planLifecycleTransition(state, input.action, input.notes || '', Number(settings[0]?.duration_days ?? 90), now);
     let hiredCompanyId = workers[0].contracted_company_id;
     let hiredCompanyName: string | null = null;
     if (input.contractedCompanyId && !['contact','assign_company'].includes(input.action)) throw new LifecycleError('Use the hiring-company action to change company.',400);

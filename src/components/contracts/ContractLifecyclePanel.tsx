@@ -1,22 +1,73 @@
-import { formatDateTime } from '../../lib/date-format';
+import { formatDate, formatDateTime } from '../../lib/date-format';
 import { Link } from 'react-router-dom';
 import type { Company } from '../../types/portal';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../../lib/api';
-import { countdown, type LifecycleAction, type LifecycleState } from '../../lib/contract-lifecycle';
-export const lifecycleLabels = {pending_contact:'Not contacted',contacted:'Contacted',successful_contract:'Successful Contract',problematic_contract:'Problem',return:'Returned'};
-export function ContractCountdown({ state }: {state: Pick<LifecycleState,'countdownDeadline'|'stoppedAt'>}) {
-  const [now,setNow]=useState(Date.now());
-  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(timer);},[]);
-  const value=countdown(state,now);
-  if(!value.started)return <span>Not started</span>;
-  if(value.stopped)return <span>Stopped · {value.expired ? 'expired at closure' : `${Math.ceil(value.remainingMs/86400000)} days remained at closure`}</span>;
-  return <span className={value.expired?'font-semibold text-red-700':'font-medium text-sky-800'}>{value.expired?'Expired':`${Math.floor(value.remainingMs/86400000)}d ${Math.floor(value.remainingMs/3600000)%24}h remaining`}</span>;
+import { countdown, formatCountdownRemaining, type LifecycleAction, type LifecycleState, type LifecycleStatus } from '../../lib/contract-lifecycle';
+export const lifecycleLabels = {pending_contact:'Not contacted',contacted:'Contacted',flight:'Flight',successful_contract:'Successful Contract',problematic_contract:'Problem',return:'Returned'};
+export function ContractCountdown({
+  state,
+  serverTime,
+  onExpired,
+}: {
+  state: Pick<LifecycleState, 'countdownDeadline' | 'stoppedAt' | 'flightDate'> & { status?: LifecycleStatus };
+  serverTime?: string | null;
+  onExpired?: () => void;
+}) {
+  const [now, setNow] = useState(Date.now());
+  const clockOffset = useMemo(() => {
+    if (!serverTime) return 0;
+    const parsed = Date.parse(serverTime);
+    return Number.isFinite(parsed) ? parsed - Date.now() : 0;
+  }, [serverTime]);
+  const effectiveNow = now + clockOffset;
+  const value = countdown(state, effectiveNow);
+  const scheduled = !!state.flightDate && !state.stoppedAt && Date.parse(state.flightDate) > effectiveNow;
+  const lastExpiredNotifyRef = useRef<{ deadline: string | null; at: number }>({ deadline: null, at: 0 });
+  const onExpiredRef = useRef(onExpired);
+  onExpiredRef.current = onExpired;
+
+  useEffect(() => {
+    if ((!value.started && !scheduled) || value.stopped) return;
+    const intervalMs = value.remainingMs > 0 && value.remainingMs < 3600000 ? 15000 : 30000;
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    let edgeTimer: ReturnType<typeof setTimeout> | undefined;
+    if (value.remainingMs > 0 && value.remainingMs <= 60000) {
+      edgeTimer = setTimeout(() => setNow(Date.now()), value.remainingMs + 50);
+    }
+    return () => {
+      clearInterval(timer);
+      if (edgeTimer) clearTimeout(edgeTimer);
+    };
+  }, [scheduled, value.started, value.stopped, value.remainingMs > 0 && value.remainingMs < 3600000, value.remainingMs > 0 && value.remainingMs <= 60000, state.countdownDeadline]);
+
+  useEffect(() => {
+    if (!value.started || value.stopped || !value.expired || state.status !== 'flight' || !onExpiredRef.current) return;
+    const currentTime = Date.now();
+    const last = lastExpiredNotifyRef.current;
+    if (last.deadline === state.countdownDeadline && currentTime - last.at < 10000) return;
+    lastExpiredNotifyRef.current = { deadline: state.countdownDeadline, at: currentTime };
+    onExpiredRef.current();
+  }, [value.started, value.stopped, value.expired, state.status, state.countdownDeadline, effectiveNow]);
+
+  if (scheduled) return <span className="font-medium text-sky-800">Starts {formatDate(state.flightDate)}</span>;
+  if (!value.started) return <span>Not started</span>;
+  if (value.stopped) {
+    const daysLeft = Math.ceil(value.remainingMs / 86400000);
+    return <span>Stopped · {value.expired ? 'expired at closure' : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} remained at closure`}</span>;
+  }
+  if (value.expired) {
+    if (state.status === 'flight') {
+      return <span className="font-medium text-emerald-700">Completing…</span>;
+    }
+    return <span className="font-semibold text-red-700">Expired</span>;
+  }
+  return <span className="font-medium text-sky-800">{formatCountdownRemaining(value.remainingMs)}</span>;
 }
 export interface ProblemRecord {id:string;description:string;supporting_notes:string|null;reported_at:string;reportedBy:string;decision:string|null;resolution_notes:string|null;resolved_at:string|null;resolvedBy:string|null}
 interface Event {id:string;previous_status?:string;new_status:string;action:string;occurred_at:string;notes?:string;actorName?:string}
 interface Detail {hiringCompany:{id:string|null;name:string|null};lifecycle:LifecycleState;problems:ProblemRecord[];history:Event[]}
-const actions: Record<LifecycleAction,string>={contact:'Mark Contacted',success:'Mark Successful Contract',report_problem:'Report Problem',add_note:'Add Resolution Notes',solve:'Mark as Solved',unsolved:'Mark as Unsolved',assign_company:'Set Hiring Company'};
+const actions: Record<LifecycleAction,string>={contact:'Mark Contacted',flight:'Mark as Flight',success:'Mark Successful Contract',report_problem:'Report Problem',add_note:'Add Resolution Notes',solve:'Mark as Solved',unsolved:'Mark as Unsolved',assign_company:'Set Hiring Company'};
 export function ContractLifecyclePanel({workerId,onChanged,initialAction,onBusyChange}:{workerId:string;onChanged?:()=>void;initialAction?:LifecycleAction;onBusyChange?:(busy:boolean)=>void}) {
   const [data,setData]=useState<Detail|null>(null);
   const [error,setError]=useState(''); const [message,setMessage]=useState('');
@@ -43,12 +94,12 @@ export function ContractLifecyclePanel({workerId,onChanged,initialAction,onBusyC
   if(loading)return <p role="status">Loading contract lifecycle…</p>;
   if(!data)return <p role="alert" className="text-red-700">{error}</p>;
   const state=data.lifecycle;
-  const available:LifecycleAction[]=!data.hiringCompany.id?[]:state.status==='pending_contact'?['contact']:state.status==='contacted'?['report_problem']:state.status==='problematic_contract'?['add_note','solve']:[];
+  const available:LifecycleAction[]=!data.hiringCompany.id?[]:state.status==='pending_contact'?['contact']:state.status==='flight'?['report_problem']:state.status==='problematic_contract'?['add_note','solve']:[];
   const requiresNotes=action&&['report_problem','add_note','solve','unsolved'].includes(action);
   return <section className="space-y-5 rounded-xl border border-slate-300 bg-white p-5">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Contract lifecycle</h2><span className="rounded-full border border-slate-300 bg-slate-50 px-3 py-1 text-sm font-semibold">{lifecycleLabels[state.status]}</span></div>
     <p className="text-sm"><span className="text-slate-500">Hiring company: </span><strong>{data.hiringCompany.name||'Not assigned'}</strong></p>
-    <dl className="grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-slate-500">Original contact date</dt><dd>{formatDateTime(state.contactedAt)}</dd></div><div><dt className="text-slate-500">Original deadline</dt><dd>{formatDateTime(state.countdownDeadline)}</dd></div><div><dt className="text-slate-500">Countdown</dt><dd><ContractCountdown state={state}/></dd></div>{state.stoppedAt&&<div><dt className="text-slate-500">Closed</dt><dd>{formatDateTime(state.stoppedAt)}</dd></div>}</dl>
+    <dl className="grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-slate-500">Original contact date</dt><dd>{formatDateTime(state.contactedAt)}</dd></div><div><dt className="text-slate-500">Original deadline</dt><dd>{formatDateTime(state.countdownDeadline)}</dd></div><div><dt className="text-slate-500">Countdown</dt><dd><ContractCountdown state={state} onExpired={() => void load()}/></dd></div>{state.stoppedAt&&<div><dt className="text-slate-500">Closed</dt><dd>{formatDateTime(state.stoppedAt)}</dd></div>}</dl>
     {!action&&<div className="flex flex-wrap gap-2">{available.map(a=><button key={a} type="button" disabled={busy} onClick={()=>start(a)} className={`rounded-lg border px-3 py-2 text-sm font-medium ${a==='unsolved'?'border-red-300 text-red-700':'border-slate-300 text-slate-800'}`}>{actions[a]}</button>)}</div>}
     {!data.hiringCompany.id&&<p className="text-sm">A company placement must be approved before contact starts. <Link className="text-sky-800 underline" to={`/employee/workers/${workerId}?tab=overview&request=place`}>Request placement</Link></p>}
     {['contacted','problematic_contract','successful_contract'].includes(state.status)&&<Link className="inline-block rounded-lg border border-slate-300 px-3 py-2 text-sm" to={`/employee/workers/${workerId}?tab=overview&request=${state.status==='contacted'?'success':state.status==='problematic_contract'?'return':'release'}`}>Request {state.status==='contacted'?'successful follow-up':state.status==='problematic_contract'?'return':'placement release'} approval</Link>}

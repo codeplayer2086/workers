@@ -60,7 +60,7 @@ Before production rollout, validate against a database copy: legacy roles with d
 
 The Cash Flow section (`/cash-flow`) is available to employees, admins, and super admins. Staff can confirm company payments and expenses, and view the shared record history. Company accounts do not have access.
 
-The server creates `cash_flow_entries` during its normal database initialization. Existing databases need CREATE TABLE and ALTER TABLE permissions. Amounts use exact decimal storage with a required currency (BDT, SAR, or USD). New confirmations record the company, effective transaction date (Dhaka business date), optional reference, comment, author, recorded timestamp, and audit event. The upgrade keeps legacy worker and placement links and leaves historical company assignments intact. Confirmation IDs make retries safe. Confirmed records have no edit/delete endpoint, and referenced workers, companies, and authors cannot be deleted while their entries remain.
+The server creates and upgrades `cash_flow_entries` during normal database initialization. Existing databases need CREATE TABLE and ALTER TABLE permissions. New entries use USD and exact decimal storage. Legacy currency records and existing worker and placement links are preserved. Admins can edit or delete saved USD entries. Corrections record the admin and before-and-after values in the audit log. Entry versions protect against stale changes, and request IDs make retries safe. Deleted entries are retained for audit and excluded from Cash Flow reports and worker history.
 
 Validate locally with `npx tsc --noEmit`, `node --import tsx --test src/lib/cash-flow.test.ts src/lib/cash-flow-routes.test.ts`, and `npm run build` before deploying the updated application.
 

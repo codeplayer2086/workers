@@ -154,10 +154,16 @@
 .portal-metric-violet { --metric-ink: #6538bf; --metric-bg: #efe5ff; --metric-border: #e5d7fc; }
 .portal-metric-cyan { --metric-ink: #0b718c; --metric-bg: #dff5fd; --metric-border: #c4eaf6; }
 .portal-metric-indigo { --metric-ink: #4b46ba; --metric-bg: #e9e8ff; --metric-border: #dcdafa; }
+.portal-metric-red { --metric-ink: #881313; --metric-bg: #fee2e2; --metric-border: #fca5a5; }
+.portal-metric-red .portal-metric-number,
+.portal-metric-red .portal-metric-label,
+.portal-metric-red .portal-metric-note { color: #7f1d1d; }
+.portal-metric-green .portal-metric-number { color: #065f46; }
 .portal-metric-icon { color: var(--metric-ink); }
 .portal-metric-watermark { position: absolute; z-index: -1; inset: 10px -9px auto auto; width: 89px; height: 89px; color: var(--metric-ink); opacity: .10; }
 .portal-metric-number { margin-top: 5px; color: #0e1830; font-size: clamp(22px, 2.3vw, 32px); font-weight: 850; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .portal-metric-label { padding-right: 13px; color: #172954; font-size: 13px; font-weight: 720; }
+.portal-metric-note { margin-top: 3px; padding-right: 13px; color: var(--metric-ink); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
 .portal-metric-arrow { position: absolute; right: 10px; bottom: 12px; color: var(--metric-ink); }
 a.portal-metric:hover { box-shadow: inset 0 0 0 1px var(--metric-ink); }
 .portal-shell :focus-visible { outline: 2px solid #437ee8; outline-offset: 3px; }

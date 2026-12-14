@@ -1,7 +1,7 @@
 import { useCompanyLocale } from '../../context/CompanyLocaleContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Download, Eye, LayoutGrid, List, MessageCircle, Search, Send, Users, X } from 'lucide-react';
+import { Download, LayoutGrid, List, MessageCircle, Search, Send, Users, X } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { PrivateImage } from '../../components/common/PrivateImage';
 import { WorkerExperienceBadge } from '../../components/common/WorkerExperienceBadge';
@@ -344,8 +344,7 @@ export function AgentCandidateCatalog() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                  <Link to={'/agent/candidates/' + c.id} className="portal-action whitespace-nowrap shrink-0"><Eye size={15} aria-hidden="true" />{t("View Profile")}</Link>
-                  <Link to={'/agent/candidates/' + c.id + '?view=cv'} className="portal-action portal-action-primary whitespace-nowrap shrink-0"><Download size={15} aria-hidden="true" />{t("Open CV")}</Link>
+                  <Link to={'/agent/candidates/' + c.id} className="portal-action portal-action-primary whitespace-nowrap shrink-0"><Download size={15} aria-hidden="true" />{t("Open CV")}</Link>
                   <button
                     type="button"
                     aria-busy={loadingWhatsAppId === c.id}

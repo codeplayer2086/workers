@@ -22,13 +22,15 @@ function harness(database?: Parameters<typeof installCashFlowRoutes>[1]) {
   const app = {
     get(path: string, ...handlers: RequestHandler[]) { routes.set(`GET ${path}`, handlers); },
     post(path: string, ...handlers: RequestHandler[]) { routes.set(`POST ${path}`, handlers); },
+    patch(path: string, ...handlers: RequestHandler[]) { routes.set(`PATCH ${path}`, handlers); },
+    delete(path: string, ...handlers: RequestHandler[]) { routes.set(`DELETE ${path}`, handlers); },
   };
   installCashFlowRoutes(app as unknown as Express, database);
-  return async (method: string, path: string, actor: AuthenticatedUser | null, body?: unknown, query = {}) => {
+  return async (method: string, path: string, actor: AuthenticatedUser | null, body?: unknown, query = {}, params = {}) => {
     if (actor) primeUserAuthCache(actor);
     const req = {
       headers: actor ? { authorization: `Bearer ${signSessionToken(actor.id, actor.role, actor.tokenVersion)}` } : {},
-      cookies: {}, body, query,
+      cookies: {}, body, query, params,
     };
     const res = {
       statusCode: 200, body: undefined as any,
@@ -51,14 +53,27 @@ test('cash flow endpoints enforce staff access and reject malformed entries befo
   process.env.SESSION_SECRET ||= 'cash-flow-test-secret-0123456789abcdef0123456789abcdef';
   try {
     const call = harness();
-    for (const [method, path] of [['GET', '/api/cash-flow'], ['GET', '/api/cash-flow/options'], ['GET', '/api/cash-flow/summary'], ['POST', '/api/cash-flow']]) {
+    for (const [method, path] of [['GET', '/api/cash-flow'], ['GET', '/api/cash-flow/options'], ['GET', '/api/cash-flow/summary'], ['GET', '/api/cash-flow/report'], ['POST', '/api/cash-flow']]) {
       assert.equal((await call(method, path, null)).statusCode, 401);
       assert.equal((await call(method, path, actors[3])).statusCode, 403);
     }
     for (const actor of actors.slice(0, 3)) {
+      assert.equal((await call('GET', '/api/cash-flow/report', actor, undefined, { from: '2026-01-02', to: '2026-01-01' })).statusCode, 400);
+      for (const currency of ['BDT', 'SAR']) {
+        assert.equal((await call('GET', '/api/cash-flow/report', actor, undefined, { currency })).statusCode, 400);
+      }
       assert.equal((await call('POST', '/api/cash-flow', actor, {})).statusCode, 400);
       assert.equal((await call('GET', '/api/cash-flow', actor, undefined, { page: '-1' })).statusCode, 400);
       assert.equal((await call('GET', '/api/cash-flow/summary', actor, undefined, { from: '2026-01-01' })).statusCode, 400);
+    }
+    for (const method of ['PATCH', 'DELETE']) {
+      const path = '/api/cash-flow/:id';
+      const target = { id: 'cash_entry' };
+      assert.equal((await call(method, path, null, {}, {}, target)).statusCode, 401);
+      for (const actor of [actors[0], actors[3]]) {
+        assert.equal((await call(method, path, actor, {}, {}, target)).statusCode, 403);
+      }
+      assert.equal((await call(method, path, actors[1], {}, {}, target)).statusCode, 400);
     }
   } finally {
     invalidateUserAuthCache();
@@ -81,7 +96,8 @@ test('cash flow persists company payments and expenses, shares staff history, an
       `cash_flow_entries (id VARCHAR(64) PRIMARY KEY, type ENUM('PAYMENT','DEPOSIT') NOT NULL, worker_id VARCHAR(64) NULL,
         company_id VARCHAR(64) NULL, placement_id VARCHAR(64) NULL, amount DECIMAL(14,2) NOT NULL, currency VARCHAR(3) NOT NULL, comment TEXT NULL,
         transaction_date DATE NULL, transaction_reference VARCHAR(120) NULL, payment_method ENUM('CASH','BANK','OTHER') NULL,
-        created_by_id VARCHAR(64) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+        created_by_id VARCHAR(64) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        version INT NOT NULL DEFAULT 0, deleted_at DATETIME(3) NULL)`,
       'audit_logs (id VARCHAR(64) PRIMARY KEY, actor_id VARCHAR(64), action VARCHAR(120), entity_type VARCHAR(64), entity_id VARCHAR(64), metadata JSON, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)',
     ]) await connection.query(`CREATE TEMPORARY TABLE ${ddl}`);
     for (const actor of actors) await connection.query('INSERT INTO users VALUES (?,?)', [actor.id, actor.fullName]);
@@ -90,8 +106,8 @@ test('cash flow persists company payments and expenses, shares staff history, an
     const database = drizzle(connection, { schema, mode: 'default' });
     const call = harness(database);
     const { current, previous } = cashFlowMonthComparison();
-    const payment = { requestId: crypto.randomUUID(), type: 'PAYMENT', companyId: 'cash_payer', amount: '1234.50', currency: 'BDT', paymentMethod: 'BANK' };
-    const expense = { requestId: crypto.randomUUID(), type: 'DEPOSIT', companyId: 'cash_payer', amount: '850.25', currency: 'BDT', comment: 'Paid for medical examination', transactionDate: current.from, transactionReference: 'RCPT-1' };
+    const payment = { requestId: crypto.randomUUID(), type: 'PAYMENT', companyId: 'cash_payer', amount: '1234.50', currency: 'USD', paymentMethod: 'BANK' };
+    const expense = { requestId: crypto.randomUUID(), type: 'DEPOSIT', companyId: 'cash_payer', amount: '850.25', currency: 'USD', comment: 'Paid for airfare', transactionDate: current.from, transactionReference: 'RCPT-1' };
     assert.equal((await call('POST', '/api/cash-flow', actors[0], payment)).statusCode, 201);
     assert.equal((await call('POST', '/api/cash-flow', actors[1], expense)).statusCode, 201);
     assert.equal((await call('POST', '/api/cash-flow', actors[0], payment)).statusCode, 200);
@@ -101,8 +117,8 @@ test('cash flow persists company payments and expenses, shares staff history, an
     assert.equal((await call('POST', '/api/cash-flow', actors[0], { ...payment, requestId: crypto.randomUUID(), workerId: 'missing' })).statusCode, 400);
     assert.equal((await call('POST', '/api/cash-flow', actors[0], { ...payment, requestId: crypto.randomUUID(), companyId: 'cash_inactive' })).statusCode, 400);
     assert.equal((await call('POST', '/api/cash-flow', actors[0], { ...expense, requestId: crypto.randomUUID(), comment: ' ' })).statusCode, 400);
-    await connection.query("INSERT INTO cash_flow_entries (id,type,worker_id,amount,currency,created_by_id,created_at) VALUES ('cash_legacy','DEPOSIT','cash_worker','25.00','BDT','cash_admin',UTC_TIMESTAMP())");
-    await connection.query("INSERT INTO cash_flow_entries (id,type,company_id,amount,currency,created_by_id,transaction_date) VALUES ('cash_previous','PAYMENT','cash_payer','100.00','BDT','cash_admin',?),('cash_sar','PAYMENT','cash_payer','5.50','SAR','cash_admin',?)", [previous.from, current.from]);
+    await connection.query("INSERT INTO cash_flow_entries (id,type,worker_id,amount,currency,created_by_id,created_at) VALUES ('cash_legacy','DEPOSIT','cash_worker','25.00','USD','cash_admin',UTC_TIMESTAMP())");
+    await connection.query("INSERT INTO cash_flow_entries (id,type,company_id,amount,currency,created_by_id,transaction_date) VALUES ('cash_previous','PAYMENT','cash_payer','100.00','USD','cash_admin',?),('cash_sar','PAYMENT','cash_payer','5.50','SAR','cash_admin',?)", [previous.from, current.from]);
     for (const actor of actors.slice(0, 3)) {
       const result = await call('GET', '/api/cash-flow', actor);
       assert.equal(result.statusCode, 200);
@@ -147,7 +163,23 @@ test('cash flow persists company payments and expenses, shares staff history, an
     const scoped = await call('GET', '/api/cash-flow/summary', actors[2], undefined, { company: 'cash_payer' });
     assert.deepEqual(scoped.body.totals, { payments: '1234.50', expenses: '850.25', net: '384.25' });
     const sar = await call('GET', '/api/cash-flow/summary', actors[2], undefined, { currency: 'SAR' });
-    assert.deepEqual(sar.body.totals, { payments: '5.50', expenses: '0.00', net: '5.50' });
+    assert.equal(sar.statusCode, 400);
+    const transactions = await call('GET', '/api/cash-flow/report', actors[0], undefined, current);
+    assert.equal(transactions.statusCode, 200, JSON.stringify(transactions.body));
+    assert.equal(transactions.body.currency, 'USD');
+    assert.deepEqual(transactions.body.company, { id: 'all', name: 'All Companies' });
+    assert.deepEqual(transactions.body.totals, report.body.totals);
+    assert.deepEqual(transactions.body.entries.map((entry: any) => entry.effectiveDate),
+      [current.from, current.to, current.to]);
+    assert.equal(transactions.body.companies.length, 2);
+    const scopedReport = await call('GET', '/api/cash-flow/report', actors[1], undefined,
+      { ...current, company: 'cash_payer', type: 'DEPOSIT', search: 'RCPT-1' });
+    assert.deepEqual(scopedReport.body.company, { id: 'cash_payer', name: 'International Company' });
+    assert.deepEqual(scopedReport.body.entries.map((entry: any) => entry.id), [expense.requestId]);
+    assert.deepEqual(scopedReport.body.totals, { payments: '0.00', expenses: '850.25', net: '-850.25' });
+    const unassigned = await call('GET', '/api/cash-flow/report', actors[1], undefined, { ...current, company: 'unassigned' });
+    assert.equal(unassigned.body.company.name, 'Unassigned');
+    assert.deepEqual(unassigned.body.entries.map((entry: any) => entry.id), ['cash_legacy']);
     const prior = await call('GET', '/api/cash-flow/summary', actors[2], undefined, previous);
     assert.deepEqual(prior.body.totals, { payments: '100.00', expenses: '0.00', net: '100.00' });
     const [audits] = await connection.query<any[]>('SELECT * FROM audit_logs');
@@ -169,6 +201,73 @@ test('cash flow persists company payments and expenses, shares staff history, an
     } finally { errorLog.mock.restore(); }
     const afterFailure = await call('GET', '/api/cash-flow', actors[0]);
     assert.equal(afterFailure.body.total, 3, 'audit failure leaves no partial financial record');
+    for (let index = 0; index < 26; index++) {
+      await connection.query("INSERT INTO cash_flow_entries (id,type,company_id,amount,currency,created_by_id,transaction_date,created_at) VALUES (?,'PAYMENT','cash_inactive','0.01','USD','cash_admin',?,'2026-01-01 12:00:00')",
+        ['cash_page_' + String(index).padStart(2, '0'), current.from]);
+    }
+    const fullReport = await call('GET', '/api/cash-flow/report', actors[2], undefined, { ...current, company: 'cash_inactive', page: '2' });
+    assert.equal(fullReport.statusCode, 200);
+    assert.deepEqual(fullReport.body.entries.map((entry: any) => entry.id),
+      Array.from({ length: 26 }, (_, index) => 'cash_page_' + String(index).padStart(2, '0')));
+    assert.deepEqual(fullReport.body.totals, { payments: '0.26', expenses: '0.00', net: '0.26' });
+
+    const correctionPath = '/api/cash-flow/:id';
+    const target = { id: payment.requestId };
+    const edit = { ...expense, requestId: crypto.randomUUID(), expectedVersion: 0, amount: '72.15' };
+    assert.equal((await call('PATCH', correctionPath, actors[1], { ...edit, comment: ' ' }, {}, target)).statusCode, 400);
+    assert.equal((await call('PATCH', correctionPath, actors[1], { ...edit, companyId: 'cash_inactive' }, {}, target)).statusCode, 400);
+    assert.equal((await call('PATCH', correctionPath, actors[1], edit, {}, target)).statusCode, 200);
+    assert.equal((await call('PATCH', correctionPath, actors[1], edit, {}, target)).statusCode, 200);
+    assert.equal((await call('PATCH', correctionPath, actors[1], { ...edit, amount: '0.01' }, {}, target)).statusCode, 409);
+    assert.equal((await call('PATCH', correctionPath, actors[2], { ...edit, requestId: crypto.randomUUID() }, {}, target)).statusCode, 409);
+    const editedReport = await call('GET', '/api/cash-flow/report', actors[0], undefined, { ...current, company: 'cash_payer' });
+    assert.deepEqual(editedReport.body.totals, { payments: '0.00', expenses: '922.40', net: '-922.40' });
+    const updated = editedReport.body.entries.find((entry: any) => entry.id === payment.requestId);
+    assert.equal(updated.version, 1);
+    assert.equal(updated.type, 'DEPOSIT');
+    assert.equal(updated.paymentMethod, null);
+    assert.equal(updated.createdById, actors[0].id);
+    assert.equal(updated.transactionDate, current.from);
+    assert.equal(updated.transactionReference, edit.transactionReference);
+
+    const removal = { requestId: crypto.randomUUID(), expectedVersion: 1 };
+    const correctionErrorLog = test.mock.method(console, 'error', () => {});
+    try {
+      const failed = await harness(failAuditDatabase)('DELETE', correctionPath, actors[1], removal, {}, target);
+      assert.equal(failed.statusCode, 500);
+    } finally { correctionErrorLog.mock.restore(); }
+    assert.equal((await call('DELETE', correctionPath, actors[1], { ...removal, expectedVersion: 0 }, {}, target)).statusCode, 409);
+    assert.equal((await call('DELETE', correctionPath, actors[1], removal, {}, target)).statusCode, 200);
+    assert.equal((await call('DELETE', correctionPath, actors[1], removal, {}, target)).statusCode, 200);
+    assert.equal((await call('PATCH', correctionPath, actors[1], edit, {}, target)).statusCode, 200, 'an edit retry succeeds even after deletion');
+    assert.equal((await call('POST', '/api/cash-flow', actors[0], payment)).statusCode, 409);
+    const scopedQuery = { ...current, company: 'cash_payer' };
+    for (const endpoint of ['summary', 'report']) {
+      const result = await call('GET', '/api/cash-flow/' + endpoint, actors[0], undefined, scopedQuery);
+      assert.deepEqual(result.body.totals, { payments: '0.00', expenses: '850.25', net: '-850.25' });
+    }
+    const ledger = await call('GET', '/api/cash-flow', actors[1], undefined, scopedQuery);
+    assert.deepEqual(ledger.body.entries.map((entry: any) => entry.id), [expense.requestId]);
+    const [corrections] = await connection.query<any[]>(
+      "SELECT action,actor_id,metadata FROM audit_logs WHERE entity_id=? AND action IN ('CASH_FLOW_ENTRY_EDITED','CASH_FLOW_ENTRY_DELETED') ORDER BY action DESC",
+      [payment.requestId]);
+    assert.deepEqual(corrections.map(event => [event.action, event.actor_id]),
+      [['CASH_FLOW_ENTRY_EDITED', actors[1].id], ['CASH_FLOW_ENTRY_DELETED', actors[1].id]]);
+    const [editAudit, deleteAudit] = corrections.map(event => typeof event.metadata === 'string' ? JSON.parse(event.metadata) : event.metadata);
+    assert.equal(editAudit.before.amount, payment.amount);
+    assert.equal(editAudit.after.amount, edit.amount);
+    assert.equal(editAudit.before.paymentMethod, 'BANK');
+    assert.equal(editAudit.after.paymentMethod, null);
+    assert.equal(deleteAudit.before.deletedAt, null);
+    assert.ok(deleteAudit.after.deletedAt);
+    assert.equal(deleteAudit.after.version, 2);
+
+    await connection.query("UPDATE cash_flow_entries SET placement_id='legacy_placement' WHERE id='cash_legacy'");
+    const legacyTarget = { id: 'cash_legacy' };
+    const legacyEdit = { ...edit, requestId: crypto.randomUUID(), companyId: null, transactionDate: null };
+    assert.equal((await call('PATCH', correctionPath, actors[1], legacyEdit, {}, legacyTarget)).statusCode, 200);
+    const [legacyRows] = await connection.query<any[]>("SELECT worker_id,placement_id,transaction_date FROM cash_flow_entries WHERE id='cash_legacy'");
+    assert.deepEqual(legacyRows, [{ worker_id: 'cash_worker', placement_id: 'legacy_placement', transaction_date: null }]);
   } finally {
     invalidateUserAuthCache();
     // Destroy this connection so temporary tables cannot leak to later pool users.

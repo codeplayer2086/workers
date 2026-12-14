@@ -15,6 +15,8 @@ const navigation = {
   ADMIN: [
     { label: 'Dashboard', to: '/admin', icon: House },
     { label: 'Workers', to: workerDirectory, icon: Users, nested: true },
+    { label: 'Send CV', to: '/agent/send-cv', icon: Send },
+    { label: 'Customers', to: '/agent/customers', icon: MessageCircle },
     agentList,
     { label: 'Cash Flow', to: '/cash-flow', icon: Wallet },
     { label: 'Employees', to: '/admin/employees', icon: UserCheck },
@@ -25,6 +27,8 @@ const navigation = {
   EMPLOYEE: [
     { label: 'Dashboard', to: '/employee', icon: House },
     { label: 'Workers', to: workerDirectory, icon: Users, nested: true },
+    { label: 'Send CV', to: '/agent/send-cv', icon: Send },
+    { label: 'Customers', to: '/agent/customers', icon: MessageCircle },
     agentList,
     { label: 'Cash Flow', to: '/cash-flow', icon: Wallet },
     profile,

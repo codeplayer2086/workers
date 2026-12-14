@@ -7,17 +7,18 @@ import { requireAuth, requireRole, type AuthRequest } from './server-auth.ts';
 import { LifecycleError, LIFECYCLE_STATUSES } from './contract-lifecycle.ts';
 import { stateFromRow, transitionLifecycle } from './lifecycle-service.ts';
 const inputSchema = z.object({ action: z.enum(['contact','success','report_problem','add_note','solve','unsolved','assign_company']), notes: z.string().trim().max(10000).optional(), supportingNotes: z.string().trim().max(10000).optional(), contractedCompanyId: z.string().trim().min(1).max(64).optional(), contactedAt: z.string().datetime({offset:true}).optional(), countdownDeadline: z.string().datetime({offset:true}).optional(), expectedVersion: z.number().int().min(0), requestId: z.string().uuid() });
+const activeWorkerFilter = 'NOT EXISTS (SELECT 1 FROM worker_operations o WHERE o.worker_id=w.id AND o.archived=TRUE)';
 export function installLifecycleRoutes(app: Express) {
   const staff = requireRole('ADMIN','EMPLOYEE');
   app.get('/api/contracts/summary', requireAuth, staff, async (_req,res,next) => {
     try {
       await completeExpiredWorkerContracts();
-      const [rows] = await pool.query<RowDataPacket[]>("SELECT COALESCE(l.status,'pending_contact') AS status,COUNT(*) AS count FROM workers w LEFT JOIN worker_lifecycle l ON l.worker_id=w.id GROUP BY COALESCE(l.status,'pending_contact')");
+      const [rows] = await pool.query<RowDataPacket[]>(`SELECT COALESCE(l.status,'pending_contact') AS status,COUNT(*) AS count FROM workers w LEFT JOIN worker_lifecycle l ON l.worker_id=w.id WHERE ${activeWorkerFilter} GROUP BY COALESCE(l.status,'pending_contact')`);
       res.json(Object.fromEntries(rows.map(row => [row.status, row.count])));
     } catch (error) { next(error); }
   });
   app.get('/api/contracts/settings', requireAuth, staff, async (_req,res,next) => {
-    try { const [rows] = await pool.query<RowDataPacket[]>('SELECT duration_days AS durationDays FROM contract_settings WHERE id=1'); res.json(rows[0]); } catch(e) {next(e);}
+    try { const [rows] = await pool.query<RowDataPacket[]>('SELECT duration_days AS durationDays FROM contract_settings WHERE id=1'); res.json(rows[0] || { durationDays: 90 }); } catch(e) {next(e);}
   });
   app.put('/api/contracts/settings', requireAuth, requireRole('ADMIN'), async (req: AuthRequest,res,next) => {
     const parsed = z.object({durationDays:z.number().int().min(1).max(3650)}).safeParse(req.body);
@@ -25,7 +26,7 @@ export function installLifecycleRoutes(app: Express) {
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
-      await conn.query('UPDATE contract_settings SET duration_days=?,updated_by=?,updated_at=UTC_TIMESTAMP(3) WHERE id=1',[parsed.data.durationDays,req.currentUser!.id]);
+      await conn.query('INSERT INTO contract_settings (id,duration_days,updated_by,updated_at) VALUES (1,?,?,UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE duration_days=VALUES(duration_days),updated_by=VALUES(updated_by),updated_at=VALUES(updated_at)',[parsed.data.durationDays,req.currentUser!.id]);
       await conn.query("INSERT INTO audit_logs (id,actor_id,action,entity_type,entity_id,metadata) VALUES (UUID(),?,'CONTRACT_DURATION_CHANGED','Settings','contract_duration',?)",[req.currentUser!.id,JSON.stringify(parsed.data)]);
       await conn.commit(); res.json(parsed.data);
     } catch(e) {await conn.rollback();next(e);} finally {conn.release();}
@@ -34,9 +35,10 @@ export function installLifecycleRoutes(app: Express) {
     const parsed = z.object({status:z.enum(LIFECYCLE_STATUSES).default('contacted'),search:z.string().max(150).default(''),sort:z.enum(['contact','deadline']).default('deadline'),direction:z.enum(['asc','desc']).default('asc'),page:z.coerce.number().int().min(1).max(100000).default(1)}).safeParse(req.query);
     if (!parsed.success) {res.status(400).json({error:'Invalid lifecycle filters.'});return;}
     const {status,search,sort,direction,page}=parsed.data;
-    const where = "COALESCE(l.status,'pending_contact')=? AND (w.full_name_en LIKE ? OR w.worker_code LIKE ? OR w.full_name_ar LIKE ?)";
+    const where = `${activeWorkerFilter} AND COALESCE(l.status,'pending_contact')=? AND (w.full_name_en LIKE ? OR w.worker_code LIKE ? OR w.full_name_ar LIKE ?)`;
     const values = [status,`%${search}%`,`%${search}%`,`%${search}%`];
     try {
+      await completeExpiredWorkerContracts();
       const [rows] = await pool.query<RowDataPacket[]>(`SELECT w.id,w.worker_code AS workerCode,w.full_name_en AS fullNameEn,w.contracted_company_id AS hiringCompanyId,h.name_en AS hiringCompanyName,l.*,
         p.description,p.supporting_notes AS supportingNotes,p.reported_at AS reportedAt,p.resolution_notes AS resolutionNotes,p.resolved_at AS resolvedAt,p.decision,u.full_name AS reportedBy
         FROM workers w LEFT JOIN worker_lifecycle l ON l.worker_id=w.id
@@ -46,7 +48,7 @@ export function installLifecycleRoutes(app: Express) {
         LEFT JOIN users u ON u.id=p.reported_by
         WHERE newer.id IS NULL AND ${where} ORDER BY ${sort === 'contact' ? 'l.contacted_at' : 'l.countdown_deadline'} ${direction.toUpperCase()},w.id LIMIT 50 OFFSET ?`,[...values,(page-1)*50]);
       const [totals] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM workers w LEFT JOIN worker_lifecycle l ON l.worker_id=w.id WHERE ${where}`, values);
-      const [counts] = await pool.query<RowDataPacket[]>("SELECT COALESCE(l.status,'pending_contact') AS status, COUNT(*) AS count FROM workers w LEFT JOIN worker_lifecycle l ON l.worker_id=w.id GROUP BY COALESCE(l.status,'pending_contact')");
+      const [counts] = await pool.query<RowDataPacket[]>(`SELECT COALESCE(l.status,'pending_contact') AS status, COUNT(*) AS count FROM workers w LEFT JOIN worker_lifecycle l ON l.worker_id=w.id WHERE ${activeWorkerFilter} GROUP BY COALESCE(l.status,'pending_contact')`);
       res.json({workers:rows.map(r=>({...r,lifecycle:stateFromRow(r)})),total:totals[0].total,counts:Object.fromEntries(counts.map(r=>[r.status,r.count])),page});
     }catch(e){next(e);}
   });

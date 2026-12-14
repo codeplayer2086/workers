@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { DashboardShell } from '../../components/layout/DashboardShell';
+import { useAuth } from '../../context/AuthContext';
 import { AgentCustomerForm, type SavedAgentCustomer } from '../../components/common/AgentCustomerForm';
 import { SendCvWhatsAppModal } from '../../components/cv/SendCvWhatsAppModal';
 import { apiFetch } from '../../lib/api';
@@ -25,6 +26,8 @@ import type { AgentCustomerItem } from '../../types/portal';
 type StatusFilter = 'ALL' | 'VERIFIED' | 'NOT_REGISTERED' | 'UNVERIFIED';
 
 export function AgentCustomersPage() {
+  const { user } = useAuth();
+  const isStaff = user?.role === 'ADMIN' || user?.role === 'EMPLOYEE';
   const { t, isAr } = useCompanyLocale();
   const [customers, setCustomers] = useState<AgentCustomerItem[]>([]);
   const [gatewayConfigured, setGatewayConfigured] = useState(true);
@@ -172,13 +175,19 @@ export function AgentCustomersPage() {
 
   return (
     <DashboardShell
-      title={t("My Householder Customers")}
-      breadcrumb={t("Company / Private Directory & WhatsApp Sharing")}
+      title={isStaff ? 'Shared Staff Customers' : t("My Householder Customers")}
+      breadcrumb={isStaff ? 'Staff / Customers & WhatsApp Sharing' : t("Company / Private Directory & WhatsApp Sharing")}
       primaryAction={
-        <Link
-          to="/agent/candidates"
-          className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-        >{t("Browse Candidates")}</Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/agent/send-cv"
+            className="portal-action whitespace-nowrap shrink-0"
+          >{t("Send CV")}</Link>
+          <Link
+            to={isStaff ? '/employee/workers' : '/agent/candidates'}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >{isStaff ? 'Browse Workers' : t("Browse Candidates")}</Link>
+        </div>
       }
     >
       <div className="space-y-6">
@@ -201,7 +210,7 @@ export function AgentCustomersPage() {
         {/* Top Summary Stats Strip */}
         <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-medium text-slate-500">{t("Private Contacts")}</p>
+            <p className="text-xs font-medium text-slate-500">{isStaff ? 'Staff Contacts' : t("Private Contacts")}</p>
             <p className="mt-1 font-mono-tabular text-2xl font-bold text-slate-900">
               {counts.ALL}
             </p>
@@ -237,7 +246,11 @@ export function AgentCustomersPage() {
                 <UserPlus className="h-4 w-4 text-sky-600" />
                 <span>{t("Add Householder & Auto-Verify WhatsApp")}</span>
               </h2>
-              <p className="mt-0.5 text-xs text-slate-500">{t("Contacts saved here are strictly private to your company account. Verification runs automatically via the platform's central WhatsApp sender.")}</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {isStaff
+                  ? 'Contacts saved here are shared across Admin and Employee accounts. Verification runs automatically via the central WhatsApp sender.'
+                  : t("Contacts saved here are strictly private to your company account. Verification runs automatically via the platform's central WhatsApp sender.")}
+              </p>
             </div>
           </div>
 

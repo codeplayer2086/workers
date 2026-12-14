@@ -381,6 +381,8 @@ export const cashFlowEntries = mysqlTable('cash_flow_entries', {
   comment: text('comment'),
   createdById: varchar('created_by_id', { length: 64 }).notNull().references(() => users.id, { onDelete: 'restrict' }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
+  version: int('version').notNull().default(0),
+  deletedAt: datetime('deleted_at', { mode: 'date', fsp: 3 }),
 }, table => [
   index('cash_flow_created_idx').on(table.createdAt, table.id),
   index('cash_flow_placement_idx').on(table.placementId),

@@ -1,6 +1,48 @@
 @import "tailwindcss";
 @import "./components/layout/dashboard.css";
 
+.cash-flow-transaction-table {
+  min-width: 42rem;
+}
+
+.cash-flow-transaction-table tr > * + * {
+  border-left: 1px solid #cbd5e1;
+}
+
+@media print {
+  .cash-flow-print-report {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .cash-flow-print-report .cash-flow-report-table-wrap {
+    overflow: visible;
+  }
+
+  .cash-flow-print-report .cash-flow-transaction-table {
+    min-width: 0;
+  }
+
+  .cash-flow-print-report thead {
+    display: table-header-group;
+  }
+
+  .cash-flow-print-report tfoot {
+    display: table-row-group;
+  }
+
+  .cash-flow-print-report tr {
+    break-inside: avoid;
+  }
+
+  .cash-flow-print-report tbody tr:first-child {
+    break-inside: auto;
+  }
+}
+
 @layer base {
   body {
     font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
